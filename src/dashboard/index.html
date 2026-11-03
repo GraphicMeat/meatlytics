@@ -550,8 +550,9 @@ function renderOverview(){
       el.innerHTML=
         prevNote(o.previous)+cards(o,o.previous)+
         '<div class="panel"><h3>Traffic</h3><canvas id="ts" height="220"></canvas></div>'+
+        '<div class="panel"><h3>Visitors</h3><canvas id="vs" height="220"></canvas></div>'+
         (o.offline.length?'<p class="mut">Offline: '+o.offline.map(esc).join(', ')+'</p>':'');
-      drawTS(o.timeseries,o.previous);
+      drawTS(o.timeseries,o.previous,'ts','pageviews',true); drawTS(o.timeseries,o.previous,'vs','visitors');
     });
     return;
   }
@@ -563,13 +564,14 @@ function renderOverview(){
       prevNote(o.previous)+cards(o,o.previous)+
       (f?'<p class="mut" style="margin:0 0 6px">Excluding '+o.excluded.map(esc).join(', ')+'</p>'+cards(f,o.previous&&o.previous.filtered):'')+
       '<div class="panel"><h3>Traffic</h3><canvas id="ts" height="220"></canvas></div>'+
+      '<div class="panel"><h3>Visitors</h3><canvas id="vs" height="220"></canvas></div>'+
       '<div class="panel"><h3>Countries</h3><div class="grid2"><div id="cmap"></div><div>'+countriesTable(co,!!f)+'</div></div></div>'+
       '<div class="grid2">'+
         '<div class="panel"><h3>Top pages</h3>'+pagesTable(pg)+'</div>'+
         '<div class="panel"><h3>Sources</h3>'+sourcesBlock(sr)+'</div>'+
       '</div>'+
       '<div class="panel"><h3>Platforms</h3><div class="grid2">'+platformsBlock(pl)+'</div></div>';
-    drawTS(o.timeseries,o.previous);
+    drawTS(o.timeseries,o.previous,'ts','pageviews',true); drawTS(o.timeseries,o.previous,'vs','visitors');
     renderMap($('#cmap'), co.filter(function(r){return r.country}).map(function(r){return {country:r.country,n:r.visitors}}), 'choropleth');
   });
 }
@@ -637,10 +639,10 @@ function dayList(from,to){
   for(; t<=e && out.length<800; t+=864e5) out.push(new Date(t).toISOString().slice(0,10));
   return out;
 }
-// Bars = pageviews, green line = visitors, one slot per day of the range (empty days are zero).
-// prev ({from,to,timeseries}) overlays the previous period, day i of it over day i of the range: dashed line = visitors, outline bars = pageviews.
-function drawTS(data,prev){
-  var c=$('#ts'); if(!c)return;
+// Bars = d[key] on canvas #id, one slot per day of the range (empty days are zero); line=true adds a green visitors line.
+// prev ({from,to,timeseries}) overlays the previous period, day i of it over day i of the range: outline bars = key, dashed line = visitors.
+function drawTS(data,prev,id,key,line){
+  var c=$('#'+id); if(!c)return;
   var dpr=window.devicePixelRatio||1, W=c.clientWidth, H=220;
   c.width=W*dpr; c.height=H*dpr; var g=c.getContext('2d'); g.scale(dpr,dpr);
   g.clearRect(0,0,W,H);
@@ -650,8 +652,8 @@ function drawTS(data,prev){
   var cur={}; data.forEach(function(d){ cur[d.date]=d; });
   var pdays=prev?dayList(prev.from,prev.to):[], pm={}; if(prev) prev.timeseries.forEach(function(d){ pm[d.date]=d; });
   var pad=28, cw=W-pad*2, ch=H-pad*2;
-  var max=1; data.forEach(function(d){ max=Math.max(max,d.pageviews); });
-  if(prev) prev.timeseries.forEach(function(d){ max=Math.max(max,d.pageviews); });
+  var max=1; data.forEach(function(d){ max=Math.max(max,d[key]); });
+  if(prev) prev.timeseries.forEach(function(d){ max=Math.max(max,d[key]); });
   g.strokeStyle='#2a2a30'; g.lineWidth=1;
   for(var i=0;i<=4;i++){ var y=pad+ch*i/4; g.beginPath();g.moveTo(pad,y);g.lineTo(W-pad,y);g.stroke();
     g.fillStyle='#8b8b93';g.font='11px system-ui';g.fillText(Math.round(max*(1-i/4)),4,y+3); }
@@ -660,31 +662,35 @@ function drawTS(data,prev){
     g.strokeStyle='rgba(139,139,147,.7)'; g.lineWidth=1;
     pdays.forEach(function(dt,i){
       var d=pm[dt]; if(!d||i>=n) return;
-      var h=d.pageviews/max*ch;
+      var h=d[key]/max*ch;
       g.strokeRect(pad+i*bw+bw*0.2, pad+ch-h, bw*0.6, h);
     });
-    g.strokeStyle='rgba(232,232,234,.55)'; g.lineWidth=2; g.setLineDash([5,4]); g.beginPath();
-    pdays.forEach(function(dt,i){
-      if(i>=n) return;
-      var x=pad+i*bw+bw/2, y=pad+ch-((pm[dt]?pm[dt].visitors:0)/max*ch);
-      i?g.lineTo(x,y):g.moveTo(x,y);
-    });
-    g.stroke(); g.setLineDash([]);
+    if(line){
+      g.strokeStyle='rgba(232,232,234,.55)'; g.lineWidth=2; g.setLineDash([5,4]); g.beginPath();
+      pdays.forEach(function(dt,i){
+        if(i>=n) return;
+        var x=pad+i*bw+bw/2, y=pad+ch-((pm[dt]?pm[dt].visitors:0)/max*ch);
+        i?g.lineTo(x,y):g.moveTo(x,y);
+      });
+      g.stroke(); g.setLineDash([]);
+    }
   }
   days.forEach(function(dt,i){
     var d=cur[dt]; if(!d) return;
-    var h=d.pageviews/max*ch, x=pad+i*bw+bw*0.2, w=bw*0.6, y=pad+ch-h;
-    g.fillStyle='rgba(232,69,31,.5)'; g.fillRect(x,y,w,h);
+    var h=d[key]/max*ch, x=pad+i*bw+bw*0.2, w=bw*0.6, y=pad+ch-h;
+    g.fillStyle=line?'rgba(232,69,31,.5)':'rgba(62,207,142,.5)'; g.fillRect(x,y,w,h);
   });
-  g.strokeStyle='#3ecf8e'; g.lineWidth=2; g.beginPath();
-  days.forEach(function(dt,i){
-    var x=pad+i*bw+bw/2, y=pad+ch-((cur[dt]?cur[dt].visitors:0)/max*ch);
-    i?g.lineTo(x,y):g.moveTo(x,y);
-  });
-  g.stroke();
+  if(line){
+    g.strokeStyle='#3ecf8e'; g.lineWidth=2; g.beginPath();
+    days.forEach(function(dt,i){
+      var x=pad+i*bw+bw/2, y=pad+ch-((cur[dt]?cur[dt].visitors:0)/max*ch);
+      i?g.lineTo(x,y):g.moveTo(x,y);
+    });
+    g.stroke();
+  }
   g.fillStyle='#8b8b93';g.font='10px system-ui';
   if(n>1){ g.fillText(days[0].slice(5),pad,H-8); g.fillText(days[n-1].slice(5),W-pad-24,H-8); }
-  if(prev){ g.textAlign='right'; g.fillText('dashed = previous period',W-pad,12); g.textAlign='left'; }
+  if(prev){ g.textAlign='right'; g.fillText((line?'dashed':'outline')+' = previous period',W-pad,12); g.textAlign='left'; }
 }
 
 // ---------- Downloads (conversion rate) ----------
