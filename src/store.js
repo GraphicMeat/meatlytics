@@ -75,6 +75,9 @@ CREATE TABLE IF NOT EXISTS daily_platforms(
   PRIMARY KEY(date, site_id, browser, os, device, lang)
 );
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, val TEXT);
+-- GitHub release counters (github.js record): last cumulative counts per tag, and daily deltas.
+CREATE TABLE IF NOT EXISTS gh_seen(repo TEXT, tag TEXT, installs INTEGER, checks INTEGER, PRIMARY KEY(repo, tag));
+CREATE TABLE IF NOT EXISTS gh_daily(repo TEXT, date TEXT, tag TEXT, installs INTEGER, checks INTEGER, PRIMARY KEY(repo, date, tag));
 CREATE TABLE IF NOT EXISTS sessions(visitor TEXT PRIMARY KEY, session_id TEXT, last_ts INTEGER);
 CREATE TABLE IF NOT EXISTS passkeys(
   cred_id TEXT PRIMARY KEY,

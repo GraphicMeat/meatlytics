@@ -88,3 +88,23 @@ test('overview renders a Visitors panel below Traffic, single-site and hub', () 
   assert.equal((HTML.match(/drawTS\(o\.timeseries,o\.previous,'vs','visitors'\)/g) || []).length, 2);
   assert.equal((HTML.match(/drawTS\(o\.timeseries,o\.previous,'ts','pageviews',true\)/g) || []).length, 2);
 });
+
+function run(names, expr) {
+  const sandbox = {};
+  vm.createContext(sandbox);
+  return vm.runInContext(names.map(slice).join('') + expr, sandbox);
+}
+
+test('sumSites adds purchases; a peer without the field (older version) counts as 0', () => {
+  const site = (visitors, purchases) => ({ visitors, pageviews: visitors, avgDuration: 0, bounceRate: 0, purchases, timeseries: [] });
+  const o = run(['sumSites'], 'sumSites(' + JSON.stringify([site(10, 2), site(5), site(1, 1)]) + ')');
+  assert.equal(o.purchases, 3);
+  assert.equal(o.visitors, 16);
+});
+
+test('before/after windows: B = the version capped at 28 days, A = equal length right before it', () => {
+  const w = (a, b) => JSON.parse(JSON.stringify(run(['beforeAfter'], 'beforeAfter(' + JSON.stringify(a) + ',' + JSON.stringify(b) + ')')));
+  assert.deepEqual(w('2026-10-10', '2026-10-12'), ['2026-10-07', '2026-10-09', '2026-10-10', '2026-10-12']);
+  assert.deepEqual(w('2026-10-01', '2026-12-01'), ['2026-09-03', '2026-09-30', '2026-10-01', '2026-10-28']);
+  assert.deepEqual(w('2026-10-01', '2026-10-01'), ['2026-09-30', '2026-09-30', '2026-10-01', '2026-10-01']);
+});

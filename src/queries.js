@@ -74,23 +74,49 @@ function normalizeExcludes(list) {
   return out.slice(0, 50);
 }
 
+// Purchase = a view of a checkout/billing/donation success page (zero site code).
+// Matched on the trailing-slash-trimmed path, last segments only, so locale copies
+// (/ja/billing-success.html) count and the download /thank-you.html does not.
+const PURCHASE_RE = /(?:^|\/)(?:(?:purchase|billing|checkout|order|payment)[-_/](?:success|complete|completed|confirmed|confirmation|thanks)|donate[-_/]thanks)(?:\.html?)?$/i;
+
+// Distinct pageview paths (all retained data) that count as purchase pages.
+// list: owner override (Settings, normalized like excludes), exact or suffix
+// match; empty -> PURCHASE_RE. Resolved here so SQL only compares exact paths
+// (PURCHASED, bound as @pp), the one definition overview/funnels/compare share.
+function purchasePaths(db, { siteId, list }) {
+  const own = (list || []).filter(Boolean);
+  return db
+    .prepare("SELECT DISTINCT path FROM events WHERE site_id=? AND type='pageview' AND path IS NOT NULL ORDER BY path")
+    .all(siteId)
+    .map((r) => r.path)
+    .filter((p) => {
+      const t = p.replace(/\/+$/, '');
+      return own.length ? own.some((e) => t === e || t.endsWith(e)) : PURCHASE_RE.test(t);
+    });
+}
+const PURCHASED = 'path IN (SELECT value FROM json_each(@pp))';
+const ppJson = (db, opts) => JSON.stringify(purchasePaths(db, { siteId: opts.siteId, list: opts.purchaseList }));
+
 // Visible time (sum of duration events, ms) that makes a one-page session engaged.
 const ENGAGED_MS = 10000;
 
 function overview(db, opts) {
   const { from, to } = range(opts);
-  const o = overviewFor(db, opts, from, to);
+  const paths = purchasePaths(db, { siteId: opts.siteId, list: opts.purchaseList });
+  const pp = JSON.stringify(paths);
+  const o = overviewFor(db, opts, from, to, pp);
+  o.purchasePaths = paths;
   // opts.compare: same stats over the previous period. Ranges reaching past the
   // 90-day raw window come back as zeros (see the ponytail note up top).
   if (opts.compare) {
     const prev = previousRange({ from, to });
-    o.previous = { ...prev, ...overviewFor(db, opts, prev.from, prev.to) };
+    o.previous = { ...prev, ...overviewFor(db, opts, prev.from, prev.to, pp) };
   }
   return o;
 }
 
-function overviewFor(db, opts, from, to) {
-  const p = { siteId: opts.siteId, from, to, ex: '[]', tag: opts.tag };
+function overviewFor(db, opts, from, to, pp) {
+  const p = { siteId: opts.siteId, from, to, ex: '[]', tag: opts.tag, pp };
   const tw = tagWhere(opts.tag);
   const o = overviewStats(db, p, tw);
   const exclude = opts.exclude || [];
@@ -102,6 +128,8 @@ function overviewFor(db, opts, from, to) {
 }
 
 // extra: SQL predicate ANDed onto every event scan (pageviews, durations, sessions).
+// p.pp: purchase paths JSON; purchases = visitor-days on them (per-day distinct
+// visitors, so a refreshed success page counts once).
 function overviewStats(db, p, extra) {
 
   const tot = db
@@ -147,7 +175,8 @@ function overviewStats(db, p, extra) {
     .get(p).c;
   const timeseries = db
     .prepare(
-      `SELECT ${DAY} date, COUNT(DISTINCT visitor) visitors, COUNT(*) pageviews
+      `SELECT ${DAY} date, COUNT(DISTINCT visitor) visitors, COUNT(*) pageviews,
+         COUNT(DISTINCT CASE WHEN ${PURCHASED} THEN visitor END) purchases
        FROM events WHERE ${pvWhere()} AND ${extra} GROUP BY date ORDER BY date`
     )
     .all(p);
@@ -160,6 +189,7 @@ function overviewStats(db, p, extra) {
     bounceRate: sess ? bounces / sess : 0,
     engagedSessions: engaged,
     engagementRate: sess ? engaged / sess : 0,
+    purchases: timeseries.reduce((n, r) => n + r.purchases, 0),
     timeseries,
   };
 }
@@ -247,6 +277,31 @@ function flows(db, opts) {
     .slice(0, 25);
 }
 
+// rows ordered by session_id, ts, id -> fn(events) once per session.
+function eachSession(rows, fn) {
+  let cur = null;
+  let evs = [];
+  for (const r of rows) {
+    if (r.session_id !== cur) {
+      if (evs.length) fn(evs);
+      cur = r.session_id;
+      evs = [];
+    }
+    evs.push(r);
+  }
+  if (evs.length) fn(evs);
+}
+
+// Advance a pointer through the ordered steps over one session's events; how far it got.
+function reach(steps, evs, match) {
+  let i = 0;
+  for (const ev of evs) {
+    if (i >= steps.length) break;
+    if (match(steps[i], ev)) i++;
+  }
+  return i;
+}
+
 // Ordered funnel over sessions. steps: [{type:'path'|'event', value}].
 function funnel(db, opts) {
   const steps = opts.steps || [];
@@ -266,26 +321,9 @@ function funnel(db, opts) {
     step.type === 'event'
       ? ev.type === 'custom' && ev.name === step.value
       : ev.type === 'pageview' && ev.path === step.value;
-
-  // Advance a pointer through the ordered steps for each session; count how far it got.
-  const runSession = (evs) => {
-    let i = 0;
-    for (const ev of evs) {
-      if (i >= steps.length) break;
-      if (match(steps[i], ev)) reached[i++]++;
-    }
-  };
-  let curSid = null;
-  let evs = [];
-  for (const r of rows) {
-    if (r.session_id !== curSid) {
-      if (evs.length) runSession(evs);
-      curSid = r.session_id;
-      evs = [];
-    }
-    evs.push(r);
-  }
-  if (evs.length) runSession(evs);
+  eachSession(rows, (evs) => {
+    for (let i = reach(steps, evs, match); i > 0; ) reached[--i]++;
+  });
 
   const base = reached[0] || 0;
   return steps.map((s, i) => ({
@@ -294,6 +332,96 @@ function funnel(db, opts) {
     converted: i < steps.length - 1 ? reached[i + 1] : reached[i],
     rate: base ? reached[i] / base : 0,
   }));
+}
+
+// A funnel to every goal, no builder: purchase (a purchase page), download,
+// then the custom events the most sessions fired (max 4); a goal needs >= 3
+// converting sessions. Steps = path/event tokens that converting sessions hit
+// before their first goal hit (so never the goal itself): in >= 30% of them and
+// >= 2 sessions, top 3 by support, ordered by mean index of first occurrence.
+// Counted like funnel(): ordered pointer over every session in range.
+// coverage = sessions completing the whole path / converted; a typical path
+// never covers every conversion.
+function autoFunnels(db, opts) {
+  const { from, to } = range(opts);
+  const pset = new Set(purchasePaths(db, { siteId: opts.siteId, list: opts.purchaseList }));
+  const rows = db
+    .prepare(
+      `SELECT session_id, type, path, name FROM events
+       WHERE site_id=@siteId AND type IN ('pageview','custom','download')
+         AND ${DAY} BETWEEN @from AND @to AND ${tagWhere(opts.tag)}
+       ORDER BY session_id, ts, id`
+    )
+    .all({ siteId: opts.siteId, from, to, tag: opts.tag });
+  const sessions = [];
+  eachSession(rows, (evs) => sessions.push(evs));
+  const N = sessions.length;
+  const tok = (ev) => (ev.type === 'pageview' ? 'path:' + ev.path : ev.type === 'custom' && ev.name ? 'event:' + ev.name : null);
+
+  const goals = [
+    { goal: 'purchase', label: 'Purchase', type: 'purchase', hit: (ev) => ev.type === 'pageview' && pset.has(ev.path) },
+    { goal: 'download', label: 'Download', type: 'download', hit: (ev) => ev.type === 'download' },
+  ];
+  const fired = {};
+  for (const evs of sessions) {
+    for (const n of new Set(evs.filter((e) => e.type === 'custom' && e.name).map((e) => e.name))) fired[n] = (fired[n] || 0) + 1;
+  }
+  Object.keys(fired)
+    .filter((n) => fired[n] >= 3)
+    .sort((x, y) => fired[y] - fired[x] || (x < y ? -1 : 1))
+    .slice(0, 4)
+    .forEach((n) => goals.push({ goal: 'event:' + n, label: n, type: 'event', hit: (ev) => ev.type === 'custom' && ev.name === n }));
+
+  const out = [];
+  for (const g of goals) {
+    const pre = [];
+    for (const evs of sessions) {
+      const i = evs.findIndex(g.hit);
+      if (i >= 0) pre.push(evs.slice(0, i));
+    }
+    if (pre.length < 3) continue;
+    const stat = {}; // token -> { n: sessions, pos: summed first index }
+    for (const evs of pre) {
+      const seen = new Set();
+      evs.forEach((ev, i) => {
+        const t = tok(ev);
+        if (!t || seen.has(t)) return;
+        seen.add(t);
+        const s = stat[t] || (stat[t] = { n: 0, pos: 0 });
+        s.n++;
+        s.pos += i;
+      });
+    }
+    const floor = Math.max(2, pre.length * 0.3);
+    const picked = Object.keys(stat)
+      .filter((t) => stat[t].n >= floor)
+      .sort((x, y) => stat[y].n - stat[x].n || (x < y ? -1 : 1))
+      .slice(0, 3)
+      .sort((x, y) => stat[x].pos / stat[x].n - stat[y].pos / stat[y].n);
+    const chain = [...picked.map((t) => (ev) => tok(ev) === t), g.hit];
+    const entered = new Array(chain.length).fill(0);
+    for (const evs of sessions) {
+      for (let i = reach(chain, evs, (is, ev) => is(ev)); i > 0; ) entered[--i]++;
+    }
+    const done = entered[chain.length - 1];
+    out.push({
+      goal: g.goal,
+      label: g.label,
+      sessions: N,
+      converted: pre.length,
+      rate: pre.length / N,
+      coverage: done / pre.length,
+      steps: [
+        { step: 'All sessions', type: 'all', entered: N, rate: 1 },
+        ...picked.map((t, i) => {
+          const c = t.indexOf(':');
+          return { step: t.slice(c + 1), type: t.slice(0, c), entered: entered[i], rate: entered[i] / N };
+        }),
+        { step: g.label, type: g.type, entered: done, rate: done / N },
+      ],
+    });
+  }
+  return out;
 }
 
 // Download conversions. "Success" = a download event (tracker click on a file
@@ -379,6 +507,17 @@ function signalCount(db, o) {
        WHERE site_id=@siteId AND ${SIGNAL} AND ts>=@from AND ts<@to AND ${NOT_EXCLUDED}`
     )
     .get({ siteId: o.siteId, type: o.type, name: o.name, from: o.from, to: o.to, ex: JSON.stringify(o.exclude || []) }).n;
+}
+
+// signalCount per UTC day over 'YYYY-MM-DD' from..to: [{ date, n }].
+function signalDaily(db, o) {
+  return db
+    .prepare(
+      `SELECT ${DAY} date, COUNT(DISTINCT ${DAY}||visitor) n FROM events
+       WHERE site_id=@siteId AND ${SIGNAL} AND ${DAY} BETWEEN @from AND @to AND ${NOT_EXCLUDED}
+       GROUP BY date`
+    )
+    .all({ siteId: o.siteId, type: o.type, name: o.name, from: o.from, to: o.to, ex: JSON.stringify(o.exclude || []) });
 }
 
 function heatmap(db, opts) {
@@ -526,29 +665,57 @@ function parseSegment(seg, opts) {
   return m && m[1] <= m[2] ? { from: m[1], to: m[2] } : null;
 }
 
-// One segment's overview stats + custom events, each with rate = uniques /
-// visitors (both visitor-days, like conversions). seg is parseSegment's output.
+// One segment's overview stats, goals (download / purchase visitor-days) and
+// custom events, each with rate = uniques / visitors (both visitor-days, like
+// conversions). seg is parseSegment's output; opts.pp the purchase paths JSON.
 function segmentStats(db, opts, seg) {
-  const p = { siteId: opts.siteId, ...seg };
+  const p = { siteId: opts.siteId, ...seg, pp: opts.pp };
   const s = overviewStats(db, p, tagWhere(seg.tag));
+  const rate = (uniques) => ({ uniques, rate: s.visitors ? uniques / s.visitors : 0 });
+  const downloads = db
+    .prepare(
+      `SELECT COUNT(DISTINCT ${DAY}||visitor) n FROM events
+       WHERE site_id=@siteId AND type='download' AND ${DAY} BETWEEN @from AND @to AND ${tagWhere(seg.tag)}`
+    )
+    .get(p).n;
+  s.goals = { download: rate(downloads), purchase: rate(s.purchases) };
   s.events = eventsList(db, { ...p, by: opts.by }).map((e) => ({ ...e, rate: s.visitors ? e.uniques / s.visitors : 0 }));
   return s;
 }
+
+// Two-proportion z-test at 95% (|z| >= 1.96): is x2/n2 really different from
+// x1/n1? Under 30 a side the normal approximation is not trusted: never "clear".
+function sig(x1, n1, x2, n2) {
+  if (n1 < 30 || n2 < 30) return false;
+  const p = (x1 + x2) / (n1 + n2);
+  const se = Math.sqrt(p * (1 - p) * (1 / n1 + 1 / n2));
+  return se > 0 && Math.abs(x2 / n2 - x1 / n1) / se >= 1.96;
+}
+
+const GOALS = [['download', 'Download rate'], ['purchase', 'Purchase rate']];
 
 const BAD_BY = { error: 'by must be a prop key: [A-Za-z0-9_]{1,32}' };
 const byUniques = (total) => (x, y) => total(y) - total(x) || (x.name < y.name ? -1 : 1);
 
 // Before/after report, e.g. old site (untagged) vs a redesign's tag. Per
-// segment: segmentStats. rows merges the two by event name, delta =
-// b.rate - a.rate, biggest combined uniques first. Bad input -> { error }.
+// segment: segmentStats. goals and rows (events merged by name, biggest
+// combined uniques first) carry delta = b.rate - a.rate, lift = delta / a.rate
+// (null from 0) and sig. Bad input -> { error }.
 function compare(db, opts) {
   if (opts.by !== undefined && !PROP_KEY.test(opts.by)) return BAD_BY;
+  const o = { ...opts, pp: ppJson(db, opts) };
   const out = {};
   for (const k of ['a', 'b']) {
     const seg = parseSegment(opts[k], opts);
     if (!seg) return { error: `bad segment ${k}: want tag:<name>, untagged or date:YYYY-MM-DD..YYYY-MM-DD` };
-    out[k] = { segment: opts[k], ...segmentStats(db, opts, seg) };
+    out[k] = { segment: opts[k], ...segmentStats(db, o, seg) };
   }
+  const vs = (a, b) => ({
+    delta: b.rate - a.rate,
+    lift: a.rate ? (b.rate - a.rate) / a.rate : null,
+    sig: sig(a.uniques, out.a.visitors, b.uniques, out.b.visitors),
+  });
+  out.goals = GOALS.map(([goal, label]) => ({ goal, label, a: out.a.goals[goal], b: out.b.goals[goal], ...vs(out.a.goals[goal], out.b.goals[goal]) }));
   const zero = { count: 0, uniques: 0, rate: 0 };
   const byName = {};
   for (const k of ['a', 'b']) {
@@ -558,25 +725,40 @@ function compare(db, opts) {
     }
   }
   out.rows = Object.values(byName)
-    .map((r) => ({ ...r, delta: r.b.rate - r.a.rate }))
+    .map((r) => ({ ...r, ...vs(r.a, r.b) }))
     .sort(byUniques((r) => r.a.uniques + r.b.uniques));
   return out;
 }
 
 // Every version side by side: untagged (the pre-tag baseline, skipped when it
-// has no traffic) then each tag oldest first. Same from/to rule as compare's
-// tag segments. rows: one cell per segment, zero-filled, biggest total first.
+// has no traffic) then each tag oldest first, each with its first/last day.
+// Same from/to rule as compare's tag segments. opts.min (default 50, 0 = all):
+// versions with fewer visitors are left out and counted in hidden; deploy
+// auto-tags make dozens of tiny ones. rows: one cell per segment, zero-filled,
+// biggest total first. Goals and cells carry sig vs the previous shown segment.
 function compareAll(db, opts) {
   if (opts.by !== undefined && !PROP_KEY.test(opts.by)) return BAD_BY;
+  const min = opts.min === undefined ? 50 : opts.min;
+  const o = { ...opts, pp: ppJson(db, opts) };
   const t = tags(db, opts);
-  const names = [
-    ...(t.some((r) => r.tag === null && r.visitors) ? ['untagged'] : []),
+  const list = [
+    ...t.filter((r) => r.tag === null && r.visitors),
     ...t
       .filter((r) => r.tag !== null)
-      .sort((x, y) => (x.first < y.first ? -1 : x.first > y.first ? 1 : x.tag < y.tag ? -1 : 1))
-      .map((r) => 'tag:' + r.tag),
+      .sort((x, y) => (x.first < y.first ? -1 : x.first > y.first ? 1 : x.tag < y.tag ? -1 : 1)),
   ];
-  const segments = names.map((n) => ({ segment: n, ...segmentStats(db, opts, parseSegment(n, opts)) }));
+  const segments = [];
+  let hidden = 0;
+  for (const r of list) {
+    const n = r.tag === null ? 'untagged' : 'tag:' + r.tag;
+    const s = { segment: n, first: r.first, last: r.last, ...segmentStats(db, o, parseSegment(n, opts)) };
+    if (s.visitors < min) hidden++;
+    else segments.push(s);
+  }
+  const vsPrev = (i, x, cell) => i > 0 && sig(cell(i - 1).uniques, segments[i - 1].visitors, x.uniques, segments[i].visitors);
+  segments.forEach((s, i) => {
+    for (const g of Object.keys(s.goals)) s.goals[g].sig = vsPrev(i, s.goals[g], (j) => segments[j].goals[g]);
+  });
   const byName = {};
   segments.forEach((s, i) => {
     for (const e of s.events) {
@@ -585,7 +767,8 @@ function compareAll(db, opts) {
     }
   });
   const rows = Object.values(byName).sort(byUniques((r) => r.cells.reduce((n, x) => n + x.uniques, 0)));
-  return { segments, rows };
+  for (const r of rows) r.cells.forEach((c, i) => (c.sig = vsPrev(i, c, (j) => r.cells[j])));
+  return { segments, rows, hidden };
 }
 
-module.exports = { PROP_KEY, overview, previousRange, pages, sources, flows, funnel, conversions, signalSince, signalCount, heatmap, realtime, eventsList, outbound, countries, platforms, tags, compare, compareAll, range, vwClause, normalizeExcludes };
+module.exports = { PROP_KEY, PURCHASE_RE, purchasePaths, overview, previousRange, pages, sources, flows, funnel, autoFunnels, conversions, signalSince, signalCount, signalDaily, heatmap, realtime, eventsList, outbound, countries, platforms, tags, compare, compareAll, sig, range, vwClause, normalizeExcludes };

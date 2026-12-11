@@ -7,7 +7,7 @@ const { createCollector } = require('./collect');
 const { createAuth } = require('./auth');
 const webauthn = require('./webauthn');
 const api = require('./api');
-const { normalizeExcludes } = require('./queries');
+const { normalizeExcludes, purchasePaths } = require('./queries');
 const { createGithub } = require('./github');
 
 const PLACEHOLDER_JS = '/* meatlytics: tracker not built yet (run `npm run build`) */\n';
@@ -156,6 +156,18 @@ module.exports = function analytics(opts) {
     }
   }, NIGHTLY_MS);
   nightly.unref && nightly.unref();
+  // GitHub download history: hourly snapshots (the releases cache TTL) plus one
+  // shortly after boot, so the daily series fills without the dashboard open.
+  const ghTimers = [];
+  if (github.apps.length) {
+    const poll = () => github.poll(store.db).catch((e) => console.error('[meatlytics] github poll failed:', e.message));
+    // A minute past the cache TTL: on the TTL itself every other tick would hit the cache.
+    ghTimers.push(setTimeout(poll, 5000), setInterval(poll, NIGHTLY_MS + 60 * 1000));
+    for (const t of ghTimers) t.unref && t.unref();
+  }
+
+  // Purchase pages setting: the owner's list plus the paths it currently counts.
+  const purchaseBody = (paths) => ({ paths, detected: purchasePaths(store.db, { siteId: opts.siteId, list: paths }) });
 
   function mw(req, res, next) {
     const p = (req.url || '').split('?')[0];
@@ -360,6 +372,21 @@ module.exports = function analytics(opts) {
       });
     }
 
+    if (m === 'GET' && p === '/_analytics/api/purchases') {
+      if (!auth.isSession(req)) return unauthorized(res);
+      return sendJson(res, purchaseBody(api.metaList(store, 'purchasePaths')));
+    }
+
+    if (m === 'POST' && p === '/_analytics/api/purchases') {
+      if (!auth.isSession(req)) return unauthorized(res);
+      return readBody(req, (body) => {
+        if (!body || !Array.isArray(body.paths)) return sendJson(res, { error: 'bad-request' }, 400);
+        const paths = normalizeExcludes(body.paths).filter(Boolean); // '/' would match every page
+        store.metaSet('purchasePaths', JSON.stringify(paths));
+        sendJson(res, purchaseBody(paths));
+      });
+    }
+
     // Dashboard shell (public). If the owner already has a valid session cookie,
     // inject a fresh in-memory bearer so reloads don't force re-login.
     if (m === 'GET' && p === '/_analytics') {
@@ -409,6 +436,7 @@ module.exports = function analytics(opts) {
   mw.stop = () => {
     collector.stop();
     clearInterval(nightly);
+    for (const t of ghTimers) clearTimeout(t);
   };
   return mw;
 };

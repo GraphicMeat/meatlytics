@@ -444,6 +444,8 @@ test('compare: untagged vs tag segment, per-segment rates and merged rows', () =
     a: { count: 1, uniques: 1, rate: 1 / 2 },
     b: { count: 4, uniques: 3, rate: 1 },
     delta: 1 / 2,
+    lift: 1,
+    sig: false,
   });
   assert.deepStrictEqual(c.rows[1].a, { count: 0, uniques: 0, rate: 0 });
   assert.strictEqual(c.rows[1].delta, 1 / 3);
@@ -623,16 +625,16 @@ test('compare: every segment carries engagementRate (empty segment is 0, never N
 test('compareAll: untagged baseline then every tag oldest first, one zero-filled cell per segment', () => {
   const store = openStore(tmpDbPath());
   seedTags(store);
-  const c = Q.compareAll(store.db, { siteId: SITE });
+  const c = Q.compareAll(store.db, { siteId: SITE, min: 0 });
   assert.deepStrictEqual(c.segments.map((s) => s.segment), ['untagged', 'tag:other', 'tag:v2']);
   assert.deepStrictEqual(c.segments.map((s) => s.visitors), [2, 1, 3]);
   assert.strictEqual(c.segments[0].bounceRate, 1 / 2);
   assert.strictEqual(c.segments[2].engagementRate, 1);
   assert.deepStrictEqual(c.rows.map((r) => r.name), ['home_cta', 'signup']);
   assert.deepStrictEqual(c.rows[0].cells, [
-    { count: 1, uniques: 1, rate: 1 / 2 },
-    { count: 0, uniques: 0, rate: 0 },
-    { count: 4, uniques: 3, rate: 1 },
+    { count: 1, uniques: 1, rate: 1 / 2, sig: false },
+    { count: 0, uniques: 0, rate: 0, sig: false },
+    { count: 4, uniques: 3, rate: 1, sig: false },
   ]);
   assert.deepStrictEqual(c.rows[1].cells.map((x) => x.rate), [0, 0, 1 / 3]);
   store.close();
@@ -641,10 +643,10 @@ test('compareAll: untagged baseline then every tag oldest first, one zero-filled
 test('compareAll: honours from/to (empty segments rate 0, never NaN) and by=<prop>', () => {
   const store = openStore(tmpDbPath());
   seedTags(store);
-  const r = Q.compareAll(store.db, { siteId: SITE, from: TD1, to: TD1 });
+  const r = Q.compareAll(store.db, { siteId: SITE, from: TD1, to: TD1, min: 0 });
   assert.deepStrictEqual(r.segments.map((s) => s.visitors), [2, 1, 0]);
   assert.ok(r.rows.every((row) => row.cells.every((x) => Number.isFinite(x.rate))));
-  const by = Q.compareAll(store.db, { siteId: SITE, by: 'slot' });
+  const by = Q.compareAll(store.db, { siteId: SITE, by: 'slot', min: 0 });
   assert.deepStrictEqual(by.rows.map((row) => row.name), ['home_cta:demo', 'home_cta:download', 'home_cta', 'signup']);
   assert.deepStrictEqual(by.rows[1].cells.map((x) => x.uniques), [0, 0, 2]);
   assert.ok(Q.compareAll(store.db, { siteId: SITE, by: 'a.b' }).error);
@@ -657,10 +659,10 @@ test('compareAll: no untagged traffic -> untagged column omitted; no data at all
     { ts: at(TD1), site_id: SITE, visitor: 'A', session_id: 'sA', type: 'pageview', path: '/', tag: 'v1' },
     { ts: at(TD2), site_id: SITE, visitor: 'B', session_id: 'sB', type: 'pageview', path: '/', tag: 'v2' },
   ]);
-  assert.deepStrictEqual(Q.compareAll(store.db, { siteId: SITE }).segments.map((s) => s.segment), ['tag:v1', 'tag:v2']);
+  assert.deepStrictEqual(Q.compareAll(store.db, { siteId: SITE, min: 0 }).segments.map((s) => s.segment), ['tag:v1', 'tag:v2']);
   store.close();
   const empty = openStore(tmpDbPath());
-  assert.deepStrictEqual(Q.compareAll(empty.db, { siteId: SITE }), { segments: [], rows: [] });
+  assert.deepStrictEqual(Q.compareAll(empty.db, { siteId: SITE }), { segments: [], rows: [], hidden: 0 });
   empty.close();
 });
 
@@ -706,4 +708,228 @@ test('overview without compare has no previous', () => {
   seed(store);
   assert.strictEqual(Q.overview(store.db, RANGE).previous, undefined);
   store.close();
+});
+
+// ---------- purchases (success page views) ----------
+
+test('PURCHASE_RE: real success paths and locale copies match; download thank-you and lookalikes do not', () => {
+  const yes = ['/purchase-success', '/billing-success.html', '/ja/billing-success.html', '/donate/thanks', '/Checkout/Complete',
+    '/order-confirmed.htm', '/payment_thanks', '/en/order/confirmation'];
+  const no = ['/thank-you.html', '/success-stories', '/billing-cancel.html', '/', '/purchase', '/donate', '/checkout', '/my-purchase-success-story'];
+  for (const p of yes) assert.ok(Q.PURCHASE_RE.test(p), p);
+  for (const p of no) assert.ok(!Q.PURCHASE_RE.test(p), p);
+});
+
+// P2: a buys (and refreshes the success page), b buys on a locale copy, c donates
+// (trailing slash), d downloads (thank-you), e browses lookalikes. P1: f buys.
+const P1 = '2026-10-05';
+const P2 = '2026-10-06';
+function seedPurchases(store) {
+  const pv = (d, hm, visitor, path) => ({ ts: at(d, hm), site_id: SITE, visitor, session_id: 's' + visitor, type: 'pageview', path });
+  store.insertEvents([
+    pv(P2, '10:00', 'a', '/pricing'),
+    pv(P2, '10:01', 'a', '/purchase-success'),
+    pv(P2, '10:02', 'a', '/purchase-success'),
+    pv(P2, '11:00', 'b', '/ja/billing-success.html'),
+    pv(P2, '12:00', 'c', '/donate/thanks/'),
+    pv(P2, '13:00', 'd', '/thank-you.html'),
+    pv(P2, '14:00', 'e', '/success-stories'),
+    pv(P2, '14:01', 'e', '/billing-cancel.html'),
+    pv(P1, '10:00', 'f', '/purchase-success'),
+  ]);
+}
+
+test('purchasePaths: auto-detect over all retained pageviews; override list matches exact or as a suffix', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedPurchases(store);
+    assert.deepStrictEqual(Q.purchasePaths(store.db, { siteId: SITE }), ['/donate/thanks/', '/ja/billing-success.html', '/purchase-success']);
+    assert.deepStrictEqual(Q.purchasePaths(store.db, { siteId: SITE, list: [] }), ['/donate/thanks/', '/ja/billing-success.html', '/purchase-success']);
+    assert.deepStrictEqual(Q.purchasePaths(store.db, { siteId: SITE, list: ['/billing-success.html'] }), ['/ja/billing-success.html']);
+    assert.deepStrictEqual(Q.purchasePaths(store.db, { siteId: SITE, list: ['/thank-you.html', '/donate/thanks'] }), ['/donate/thanks/', '/thank-you.html']);
+    assert.deepStrictEqual(Q.purchasePaths(store.db, { siteId: 'other' }), []);
+  } finally {
+    store.close();
+  }
+});
+
+test('overview: purchases are visitor-days on purchase pages, in current, previous, filtered and timeseries', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedPurchases(store);
+    const o = Q.overview(store.db, { siteId: SITE, from: P2, to: P2, compare: true, exclude: ['/purchase-success'] });
+    assert.strictEqual(o.purchases, 3); // a once despite the refresh, b, c; never d or e
+    assert.deepStrictEqual(o.purchasePaths, ['/donate/thanks/', '/ja/billing-success.html', '/purchase-success']);
+    assert.strictEqual(o.timeseries[0].purchases, 3);
+    assert.strictEqual(o.previous.purchases, 1); // f on P1
+    assert.strictEqual(o.filtered.purchases, 2); // a's purchase page is excluded
+    assert.strictEqual(o.previous.filtered.purchases, 0);
+
+    const own = Q.overview(store.db, { siteId: SITE, from: P2, to: P2, purchaseList: ['/thank-you.html'] });
+    assert.strictEqual(own.purchases, 1);
+    assert.deepStrictEqual(own.purchasePaths, ['/thank-you.html']);
+
+    const none = Q.overview(store.db, { siteId: SITE, from: '2026-01-01', to: '2026-01-01' });
+    assert.strictEqual(none.purchases, 0);
+  } finally {
+    store.close();
+  }
+});
+
+// ---------- automatic funnels ----------
+
+const FD = '2026-10-10';
+// s1-s3 buy (s3 out of order), s4 drops, s5 bounces, s6-s8 download, s9/s10/s12
+// sign up (s9 twice), s13/s14 newsletter (2 sessions: under the >= 3 rule).
+function seedFunnels(store, tagged) {
+  let m = 0;
+  const ev = (sid, type, x) => ({ ts: at(FD, '10:00') + m++ * 1000, site_id: SITE, visitor: 'v' + sid, session_id: sid, type, ...x });
+  const pv = (sid, path, extra) => ev(sid, 'pageview', { path, ...extra });
+  const cu = (sid, name) => ev(sid, 'custom', { path: '/', name });
+  store.insertEvents([
+    pv('s1', '/', tagged), pv('s1', '/pricing', tagged), pv('s1', '/checkout', tagged), pv('s1', '/purchase-success', tagged),
+    pv('s2', '/'), pv('s2', '/pricing'), pv('s2', '/purchase-success'),
+    pv('s3', '/pricing'), pv('s3', '/'), pv('s3', '/checkout'), pv('s3', '/purchase-success'),
+    pv('s4', '/'), pv('s4', '/pricing'),
+    pv('s5', '/'),
+    pv('s6', '/'), ev('s6', 'download', { path: '/', name: 'App.dmg' }),
+    pv('s7', '/'), pv('s7', '/docs'), ev('s7', 'download', { path: '/docs', name: 'App.dmg' }),
+    pv('s8', '/docs'), ev('s8', 'download', { path: '/docs', name: 'App.dmg' }),
+    pv('s9', '/'), cu('s9', 'signup'), cu('s9', 'signup'),
+    pv('s10', '/'), cu('s10', 'signup'),
+    pv('s12', '/blog'), cu('s12', 'signup'),
+    pv('s13', '/blog'), cu('s13', 'newsletter'),
+    pv('s14', '/blog'), cu('s14', 'newsletter'),
+  ]);
+}
+
+test('autoFunnels: goals in order (purchase, download, events), >= 3 converting sessions each', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedFunnels(store);
+    const f = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD });
+    assert.deepStrictEqual(f.map((g) => g.goal), ['purchase', 'download', 'event:signup']);
+    for (const g of f) assert.strictEqual(g.sessions, 13);
+  } finally {
+    store.close();
+  }
+});
+
+test('autoFunnels: steps discovered before the goal, ordered by mean first position, counted over all sessions', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedFunnels(store);
+    const [buy, dl, signup] = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD });
+    // support: / 3, /pricing 3, /checkout 2 of 3; position puts /pricing before /checkout
+    assert.deepStrictEqual(buy.steps.map((s) => [s.step, s.type, s.entered]), [
+      ['All sessions', 'all', 13], ['/', 'path', 9], ['/pricing', 'path', 3], ['/checkout', 'path', 1], ['Purchase', 'purchase', 1],
+    ]);
+    assert.deepStrictEqual([buy.converted, buy.rate, buy.coverage], [3, 3 / 13, 1 / 3]);
+    assert.strictEqual(buy.steps[1].rate, 9 / 13);
+    assert.ok(buy.label);
+
+    assert.deepStrictEqual(dl.steps.map((s) => [s.step, s.type, s.entered]), [
+      ['All sessions', 'all', 13], ['/', 'path', 9], ['/docs', 'path', 1], ['Download', 'download', 1],
+    ]);
+    assert.deepStrictEqual([dl.converted, dl.coverage], [3, 1 / 3]);
+
+    // /blog is in one converting session only: under the >= 2 sessions floor; goal token never a step
+    assert.deepStrictEqual(signup.steps.map((s) => [s.step, s.type, s.entered]), [
+      ['All sessions', 'all', 13], ['/', 'path', 9], ['signup', 'event', 2],
+    ]);
+    assert.deepStrictEqual([signup.converted, signup.rate, signup.coverage], [3, 3 / 13, 2 / 3]);
+  } finally {
+    store.close();
+  }
+});
+
+test('autoFunnels: tag filter, purchase override list, empty range', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedFunnels(store, { tag: 'v2' });
+    assert.deepStrictEqual(Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD, tag: 'v2' }), []); // one buyer only
+    const own = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD, purchaseList: ['/pricing'] });
+    assert.strictEqual(own[0].goal, 'purchase');
+    assert.strictEqual(own[0].converted, 4); // s1-s4 reached /pricing
+    assert.deepStrictEqual(Q.autoFunnels(store.db, { siteId: SITE, from: '2026-01-01', to: '2026-01-01' }), []);
+  } finally {
+    store.close();
+  }
+});
+
+// ---------- compare: significance, goals, small deploys ----------
+
+test('sig: two-proportion z-test at 95%, false under 30 per side or with no variance', () => {
+  assert.strictEqual(Q.sig(10, 100, 30, 100), true);
+  assert.strictEqual(Q.sig(30, 100, 10, 100), true);
+  assert.strictEqual(Q.sig(10, 100, 12, 100), false);
+  assert.strictEqual(Q.sig(5, 20, 15, 20), false);
+  assert.strictEqual(Q.sig(0, 29, 29, 29), false);
+  assert.strictEqual(Q.sig(0, 100, 0, 100), false);
+  assert.strictEqual(Q.sig(100, 100, 100, 100), false);
+});
+
+test('compare: segments carry download + purchase goals; goal rows and event rows carry lift and sig', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedTags(store);
+    const ev = (hm, visitor, type, extra) => ({ ts: at(TD2, hm), site_id: SITE, visitor, session_id: 's' + visitor, type, tag: 'v2', ...extra });
+    store.insertEvents([
+      ev('10:05', 'N1', 'download', { path: '/', name: 'App.dmg' }),
+      ev('10:06', 'N1', 'download', { path: '/', name: 'App.dmg' }),
+      ev('11:05', 'N2', 'pageview', { path: '/purchase-success' }),
+    ]);
+    const c = Q.compare(store.db, { siteId: SITE, a: 'untagged', b: 'tag:v2' });
+    assert.deepStrictEqual(c.a.goals, { download: { uniques: 0, rate: 0 }, purchase: { uniques: 0, rate: 0 } });
+    assert.deepStrictEqual(c.b.goals, { download: { uniques: 1, rate: 1 / 3 }, purchase: { uniques: 1, rate: 1 / 3 } });
+    assert.deepStrictEqual(c.goals.map((g) => g.goal), ['download', 'purchase']);
+    assert.deepStrictEqual(c.goals[0], {
+      goal: 'download', label: 'Download rate', a: { uniques: 0, rate: 0 }, b: { uniques: 1, rate: 1 / 3 }, delta: 1 / 3, lift: null, sig: false,
+    });
+    const own = Q.compare(store.db, { siteId: SITE, a: 'untagged', b: 'tag:v2', purchaseList: ['/pricing'] });
+    assert.deepStrictEqual(own.a.goals.purchase, { uniques: 1, rate: 1 / 2 }); // O1 saw /pricing
+    const signup = c.rows.find((r) => r.name === 'signup');
+    assert.strictEqual(signup.lift, null);
+    assert.strictEqual(signup.sig, false);
+  } finally {
+    store.close();
+  }
+});
+
+test('compareAll: min hides small versions (counted), first/last per segment, sig vs the previous shown segment', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    const rows = [];
+    const add = (d, tag, n, conv) => {
+      for (let i = 0; i < n; i++) {
+        const v = tag + i;
+        rows.push({ ts: at(d, '10:00'), site_id: SITE, visitor: v, session_id: 's' + v, type: 'pageview', path: '/', tag });
+        if (i < conv) {
+          rows.push({ ts: at(d, '10:01'), site_id: SITE, visitor: v, session_id: 's' + v, type: 'custom', path: '/', name: 'cta', tag });
+          rows.push({ ts: at(d, '10:02'), site_id: SITE, visitor: v, session_id: 's' + v, type: 'download', path: '/', name: 'A.dmg', tag });
+        }
+      }
+    };
+    add('2026-10-01', 'v1', 40, 4);
+    add('2026-10-02', 'v1', 0, 0);
+    add('2026-10-03', 'tiny', 1, 1);
+    add('2026-10-04', 'v2', 40, 20);
+    rows.push({ ts: at('2026-10-05', '09:00'), site_id: SITE, visitor: 'late', session_id: 'slate', type: 'custom', path: '/', name: 'x', tag: 'v2' });
+    store.insertEvents(rows);
+
+    const def = Q.compareAll(store.db, { siteId: SITE });
+    assert.deepStrictEqual([def.segments.length, def.hidden], [0, 3]); // default min 50
+    const c = Q.compareAll(store.db, { siteId: SITE, min: 30 });
+    assert.deepStrictEqual(c.segments.map((s) => s.segment), ['tag:v1', 'tag:v2']);
+    assert.strictEqual(c.hidden, 1);
+    assert.deepStrictEqual(c.segments.map((s) => [s.first, s.last]), [['2026-10-01', '2026-10-01'], ['2026-10-04', '2026-10-05']]);
+    assert.strictEqual(c.segments[0].goals.download.sig, false);
+    assert.strictEqual(c.segments[1].goals.download.rate, 1 / 2);
+    assert.strictEqual(c.segments[1].goals.download.sig, true); // 4/40 -> 20/40
+    const cta = c.rows.find((r) => r.name === 'cta');
+    assert.deepStrictEqual(cta.cells.map((x) => x.sig), [false, true]);
+    assert.strictEqual(Q.compareAll(store.db, { siteId: SITE, min: 0 }).segments.length, 3);
+  } finally {
+    store.close();
+  }
 });

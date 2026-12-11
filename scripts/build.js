@@ -17,7 +17,7 @@ const LIMIT = 3072;
 
 const DASH_SRC = path.join(__dirname, "..", "src", "dashboard", "index.html");
 const DASH_OUT = path.join(__dirname, "..", "dist", "dashboard.html");
-const DASH_LIMIT = 60 * 1024;
+const DASH_LIMIT = 72 * 1024;
 
 function minify(src) {
   // Strip /* ... */ block comments. Source is written so no comment marker
@@ -49,7 +49,7 @@ function build() {
 }
 
 // Dashboard is authored as one self-contained HTML file (inline CSS/JS, no CDN).
-// "Build" = copy to dist + enforce the 60 KB budget. No inlining step needed.
+// "Build" = copy to dist + enforce the 72 KB budget. No inlining step needed.
 function buildDashboard() {
   const html = fs.readFileSync(DASH_SRC, "utf8");
   fs.mkdirSync(path.dirname(DASH_OUT), { recursive: true });

@@ -90,12 +90,12 @@ test('magic link login: wrong key -> 401, correct -> cookie, cookie session mint
   mw.stop();
 });
 
-test('dashboard HTML served, self-contained, <= 60KB', async () => {
+test('dashboard HTML served, self-contained, <= 72KB', async () => {
   buildDashboard(); // ensure dist/dashboard.html exists + within gate
   const { mw, server } = makeApp();
   const res = await request(server).get('/_analytics').expect(200).expect('Content-Type', /html/);
   const bytes = Buffer.byteLength(res.text, 'utf8');
-  assert.ok(bytes <= 60 * 1024, 'dashboard ' + bytes + ' bytes <= 60KB');
+  assert.ok(bytes <= 72 * 1024, 'dashboard ' + bytes + ' bytes <= 72KB');
   assert.ok(!/%TOKEN%/.test(res.text), 'token placeholder was substituted');
   assert.ok(!/%PREVIEW%/.test(res.text), 'preview placeholder was substituted');
   assert.ok(!/https?:\/\//.test(res.text), 'no external hosts');
@@ -238,16 +238,16 @@ test('tags + compare + ?tag= filter over HTTP', async () => {
   assert.strictEqual(all.body.engagedSessions, 1);
   assert.strictEqual(all.body.engagementRate, 1 / 2);
   assert.deepStrictEqual(c.body.rows, [
-    { name: 'home_cta:demo', a: { count: 0, uniques: 0, rate: 0 }, b: { count: 1, uniques: 1, rate: 1 }, delta: 1 },
+    { name: 'home_cta:demo', a: { count: 0, uniques: 0, rate: 0 }, b: { count: 1, uniques: 1, rate: 1 }, delta: 1, lift: null, sig: false },
   ]);
 
   const bad = await request(server).get('/gm/api/compare?a=untagged&b=nope').set(auth).expect(400).expect('Content-Type', /json/);
   assert.ok(bad.body.error);
 
-  const every = await request(server).get('/gm/api/compare?all=1&by=cta').set(auth).expect(200);
+  const every = await request(server).get('/gm/api/compare?all=1&min=0&by=cta').set(auth).expect(200);
   assert.deepStrictEqual(every.body.segments.map((s) => [s.segment, s.visitors]), [['untagged', 1], ['tag:redesign-2026-09', 1]]);
   assert.deepStrictEqual(every.body.rows, [
-    { name: 'home_cta:demo', cells: [{ count: 0, uniques: 0, rate: 0 }, { count: 1, uniques: 1, rate: 1 }] },
+    { name: 'home_cta:demo', cells: [{ count: 0, uniques: 0, rate: 0, sig: false }, { count: 1, uniques: 1, rate: 1, sig: false }] },
   ]);
   const badBy = await request(server).get('/gm/api/compare?all=1&by=a.b').set(auth).expect(400);
   assert.ok(badBy.body.error);
@@ -307,4 +307,68 @@ test('overview ?compare=prev adds the previous period; absent -> none', async ()
   assert.strictEqual(cmp.body.previous.to, '2026-07-09');
   assert.ok('visitors' in cmp.body.previous && 'timeseries' in cmp.body.previous);
   mw.stop();
+});
+
+test('purchase pages: session-only settings route, override list normalized, overview counts it', async () => {
+  const { mw, server } = makeApp();
+  try {
+    await request(server).get('/_analytics/api/purchases').expect(401);
+    await request(server).post('/_analytics/api/purchases').send({ paths: ['/x'] }).expect(401);
+    await request(server).get('/_analytics/api/purchases').set('Authorization', 'Bearer ' + KEY).expect(401); // api key is not a session
+
+    const today = new Date().toISOString().slice(0, 10);
+    mw.store.insertEvents([
+      { ts: Date.now(), site_id: 'test', visitor: 'A', session_id: 'sA', type: 'pageview', path: '/ja/billing-success.html' },
+      { ts: Date.now(), site_id: 'test', visitor: 'B', session_id: 'sB', type: 'pageview', path: '/thank-you.html' },
+    ]);
+    const login = await request(server).get('/_analytics/login?key=' + KEY).expect(302);
+    const cookie = login.headers['set-cookie'][0].split(';')[0];
+    const auto = await request(server).get('/_analytics/api/purchases').set('Cookie', cookie).expect(200);
+    assert.deepStrictEqual(auto.body, { paths: [], detected: ['/ja/billing-success.html'] });
+
+    const saved = await request(server)
+      .post('/_analytics/api/purchases')
+      .set('Cookie', cookie)
+      .send({ paths: ['https://example.com/thank-you.html/', '/thank-you.html', ''] })
+      .expect(200);
+    assert.deepStrictEqual(saved.body, { paths: ['/thank-you.html'], detected: ['/thank-you.html'] });
+    const got = await request(server).get('/_analytics/api/purchases').set('Cookie', cookie).expect(200);
+    assert.deepStrictEqual(got.body, saved.body);
+    await request(server).post('/_analytics/api/purchases').set('Cookie', cookie).send({ nope: 1 }).expect(400);
+
+    const o = await request(server).get(`/gm/api/overview?from=${today}&to=${today}`).set('Authorization', 'Bearer ' + KEY).expect(200);
+    assert.strictEqual(o.body.purchases, 1);
+    assert.deepStrictEqual(o.body.purchasePaths, ['/thank-you.html']);
+  } finally {
+    mw.stop();
+    server.close();
+  }
+});
+
+test('autofunnels + compare ?min= over HTTP, auth-gated', async () => {
+  const { mw, server } = makeApp();
+  try {
+    await request(server).get('/gm/api/autofunnels').expect(401);
+    const today = new Date().toISOString().slice(0, 10);
+    const rows = [];
+    for (const v of ['a', 'b', 'c']) {
+      rows.push({ ts: Date.now(), site_id: 'test', visitor: v, session_id: 's' + v, type: 'pageview', path: '/', tag: 'v1' });
+      rows.push({ ts: Date.now() + 1, site_id: 'test', visitor: v, session_id: 's' + v, type: 'download', path: '/', name: 'A.dmg', tag: 'v1' });
+    }
+    mw.store.insertEvents(rows);
+    const auth = { Authorization: 'Bearer ' + KEY };
+    const f = await request(server).get(`/gm/api/autofunnels?from=${today}&to=${today}`).set(auth).expect(200).expect('Content-Type', /json/);
+    assert.deepStrictEqual(f.body.map((g) => [g.goal, g.converted, g.sessions]), [['download', 3, 3]]);
+    const none = await request(server).get(`/gm/api/autofunnels?from=${today}&to=${today}&tag=none`).set(auth).expect(200);
+    assert.deepStrictEqual(none.body, []);
+
+    const def = await request(server).get('/gm/api/compare?all=1').set(auth).expect(200);
+    assert.deepStrictEqual([def.body.segments.length, def.body.hidden], [0, 1]);
+    const all = await request(server).get('/gm/api/compare?all=1&min=0').set(auth).expect(200);
+    assert.deepStrictEqual(all.body.segments.map((s) => [s.segment, s.first, s.last, s.goals.download.rate]), [['tag:v1', today, today, 1]]);
+    assert.strictEqual(all.body.hidden, 0);
+  } finally {
+    mw.stop();
+    server.close();
+  }
 });

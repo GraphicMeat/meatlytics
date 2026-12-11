@@ -9,6 +9,11 @@
 // who went straight to GitHub. Both inputs are estimates (fetches vs
 // visitor-days), so treat the split as a trend, not a census.
 //
+// Update checks: Sparkle (appcast.xml) and Tauri (latest.json) updaters fetch a
+// feed file from releases/latest about once a day per running install, and
+// GitHub counts those fetches per asset. Hourly snapshots of the cumulative
+// counters (record) turn both into a daily series.
+//
 // Opt-in: the backend only talks to api.github.com when opts.github is set,
 // and only ever GETs public release metadata. No visitor data leaves.
 const Q = require('./queries');
@@ -17,10 +22,14 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 // Real installers only: update-check files (appcast.xml, latest.json, .sig)
 // count checks, not installs.
 const INSTALLERS = /\.(dmg|exe|msi|deb|snap|rpm|appimage)$/i;
+const FEEDS = /^(appcast\.xml|latest\.json)$/i;
 // Platform by installer extension; anything else an `assets` override lets through is 'Other'.
 const PLATFORM = { dmg: 'macOS', exe: 'Windows', msi: 'Windows', deb: 'Linux', snap: 'Linux', rpm: 'Linux', appimage: 'Linux' };
 const SITE_RE = /^(download|event)(?::(.+))?$/;
 const TTL = 60 * 60 * 1000;
+const DAY_MS = 864e5;
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+const addDay = (d, n) => isoDay(Date.parse(d + 'T00:00:00Z') + n * DAY_MS);
 
 // opts.github: 'owner/name' | 'https://github.com/owner/name/releases' | { repo, site?, assets? } | array of those.
 //   site:   which website event counts as "asked for the app" — 'download' (default,
@@ -28,6 +37,7 @@ const TTL = 60 * 60 * 1000;
 //           recorded with track()) or 'event:<name>' (a custom event).
 //   assets: regex for the release files that count as installs (default: dmg, exe, msi,
 //           deb, snap, rpm, AppImage).
+//   feeds:  regex for the update-check files (default: appcast.xml, latest.json).
 function normalize(g) {
   if (!g) return [];
   return (Array.isArray(g) ? g : [g]).map((a) => {
@@ -46,6 +56,7 @@ function normalize(g) {
       type: m[1] === 'event' ? 'custom' : 'download',
       name: m[2] || null,
       assets: o.assets ? new RegExp(o.assets, 'i') : INSTALLERS,
+      feeds: o.feeds ? new RegExp(o.feeds, 'i') : FEEDS,
     };
   });
 }
@@ -112,8 +123,10 @@ function split(db, siteId, exclude, app, releases, now = Date.now()) {
   const totals = { gh: 0, newUsers: 0, updates: 0, releases: 0, allTime: 0, platforms: {} };
   const rows = releases.map((r, i) => {
     let gh = 0;
+    let checks = 0;
     const platforms = {};
     for (const a of r.assets) {
+      if (app.feeds.test(a.name)) checks += a.count;
       if (!a.count || !app.assets.test(a.name)) continue;
       gh += a.count;
       const p = platformOf(a.name);
@@ -124,10 +137,12 @@ function split(db, siteId, exclude, app, releases, now = Date.now()) {
     // i === 0 is still the latest: its window runs to now.
     const end = i ? releases[i - 1].published : now;
     // perHour = lifetime downloads over the window; under an hour is too noisy to divide.
+    // checksPerDay likewise, under a day (one check per install per day).
     const hours = (end - r.published) / 36e5;
     const row = {
       tag: r.tag, published: new Date(r.published).toISOString(), url: r.url, gh,
-      perHour: hours >= 1 ? gh / hours : null, platforms, site: null, newUsers: null, updates: null,
+      perHour: hours >= 1 ? gh / hours : null, checks, checksPerDay: hours >= 24 ? checks / (hours / 24) : null,
+      platforms, site: null, newUsers: null, updates: null,
     };
     if (since === null || r.published < since) return row;
     row.site = Q.signalCount(db, { ...q, from: r.published, to: i ? end : Number.MAX_SAFE_INTEGER });
@@ -142,15 +157,149 @@ function split(db, siteId, exclude, app, releases, now = Date.now()) {
   return { releases: rows, totals };
 }
 
+// Cumulative GitHub counters -> daily deltas. gh_seen keeps the last counts per
+// tag; each refresh adds (current - seen) to today's gh_daily row. The first
+// refresh for a repo only sets the baseline (meta ghSince:<repo>), so history
+// starts the day this shipped instead of as one spike of every lifetime download.
+// Deltas clamp at 0 (a re-uploaded asset restarts its counter). A tag first seen
+// later counts in full only if published on/after the baseline day; an older one
+// is history nobody watched. Idempotent: an unchanged snapshot adds nothing.
+function record(db, app, releases, now = Date.now()) {
+  const today = isoDay(now);
+  const key = 'ghSince:' + app.repo;
+  const m = db.prepare('SELECT val FROM meta WHERE key=?').get(key);
+  const since = m && m.val;
+  const seen = db.prepare('SELECT installs, checks FROM gh_seen WHERE repo=? AND tag=?');
+  const setSeen = db.prepare(
+    `INSERT INTO gh_seen(repo, tag, installs, checks) VALUES (?,?,?,?)
+     ON CONFLICT(repo, tag) DO UPDATE SET installs=excluded.installs, checks=excluded.checks`
+  );
+  const add = db.prepare(
+    `INSERT INTO gh_daily(repo, date, tag, installs, checks) VALUES (?,?,?,?,?)
+     ON CONFLICT(repo, date, tag) DO UPDATE SET installs=installs+excluded.installs, checks=checks+excluded.checks`
+  );
+  db.transaction(() => {
+    if (!since) db.prepare('INSERT INTO meta(key,val) VALUES(?,?)').run(key, today);
+    for (const r of releases) {
+      const c = { installs: 0, checks: 0 };
+      for (const a of r.assets) {
+        if (app.assets.test(a.name)) c.installs += a.count;
+        if (app.feeds.test(a.name)) c.checks += a.count;
+      }
+      if (since) {
+        const s = seen.get(app.repo, r.tag) || (isoDay(r.published) >= since ? { installs: 0, checks: 0 } : c);
+        const di = Math.max(0, c.installs - s.installs);
+        const dc = Math.max(0, c.checks - s.checks);
+        if (di || dc) add.run(app.repo, today, r.tag, di, dc);
+      }
+      setSeen.run(app.repo, r.tag, c.installs, c.checks);
+    }
+  })();
+}
+
+// Daily series for 'YYYY-MM-DD' from..to (days after the baseline only: that day
+// is partial) plus the active-install estimates. q: split's signal query, rows:
+// split's release rows.
+function history(db, q, app, releases, rows, { from, to }, now) {
+  const today = isoDay(now);
+  const m = db.prepare('SELECT val FROM meta WHERE key=?').get('ghSince:' + app.repo);
+  const since = m ? m.val : null;
+  const gh = {};
+  for (const r of db
+    .prepare('SELECT date, SUM(installs) installs, SUM(checks) checks FROM gh_daily WHERE repo=? AND date>? GROUP BY date')
+    .all(app.repo, since || '9999')) {
+    gh[r.date] = r;
+  }
+  const daily = [];
+  const range = { installs: 0, newUsers: 0, updates: 0, checks: 0, days: 0 };
+  if (since) {
+    const start = from > since ? from : addDay(since, 1);
+    const end = to < today ? to : today;
+    const site = {};
+    if (start <= end) for (const r of Q.signalDaily(db, { ...q, from: start, to: end })) site[r.date] = r.n;
+    for (let d = start; d <= end; d = addDay(d, 1)) {
+      const g = gh[d] || { installs: 0, checks: 0 };
+      const newUsers = Math.min(site[d] || 0, g.installs);
+      const row = { date: d, installs: g.installs, checks: g.checks, site: site[d] || 0, newUsers, updates: g.installs - newUsers };
+      daily.push(row);
+      for (const k of ['installs', 'newUsers', 'updates', 'checks']) range[k] += row[k];
+    }
+    range.days = daily.length;
+  }
+
+  // Every active install pulls each release once (in-app updater or the site),
+  // so the best-adopted recent release is a floor for the installed base.
+  let best = null;
+  for (const r of rows.filter((x) => x.site !== null).slice(0, 5)) if (!best || r.updates > best.updates) best = r;
+  // Update checks a day: mean over the complete snapshot days of the last week
+  // (not today, not the partial baseline day); before there is one, the newest
+  // release open a day or more. null when the repo publishes no feed file.
+  let checksPerDay = null;
+  let source = null;
+  if (releases.some((r) => r.assets.some((a) => app.feeds.test(a.name)))) {
+    const lo = since && addDay(since, 1) > addDay(today, -7) ? addDay(since, 1) : addDay(today, -7);
+    const hi = addDay(today, -1);
+    if (since && lo <= hi) {
+      let n = 0;
+      let sum = 0;
+      for (let d = lo; d <= hi; d = addDay(d, 1), n++) sum += gh[d] ? gh[d].checks : 0;
+      checksPerDay = sum / n;
+      source = 'daily';
+    } else {
+      const r = rows.find((x) => x.checksPerDay !== null);
+      if (r) {
+        checksPerDay = r.checksPerDay;
+        source = 'release';
+      }
+    }
+  }
+  return {
+    since,
+    daily,
+    range,
+    active: { byUpdates: best ? best.updates : null, release: best ? best.tag : null, checksPerDay, source },
+  };
+}
+
 function createGithub(opts) {
   const apps = normalize(opts.github);
-  const get = createReleases({ fetch: opts.githubFetch });
+  const now = opts.githubNow || Date.now; // test clock, like githubFetch
+  const get = createReleases({ fetch: opts.githubFetch, now });
 
-  async function report(db, { siteId, exclude }) {
+  // Cached fetch, folded into the daily history (a no-op when nothing moved).
+  const recorded = new Map(); // repo -> releases already folded in: a cache hit has nothing new
+  async function fresh(db, app) {
+    const releases = await get(app.repo);
+    if (recorded.get(app.repo) !== releases) {
+      record(db, app, releases, now());
+      recorded.set(app.repo, releases);
+    }
+    return releases;
+  }
+
+  // Background refresh so the history fills without the dashboard open.
+  async function poll(db) {
+    for (const app of apps) {
+      try {
+        await fresh(db, app);
+      } catch (e) {
+        console.error(`[meatlytics] github poll ${app.repo}:`, e.message);
+      }
+    }
+  }
+
+  // from/to: the daily series; release rows keep their own windows.
+  async function report(db, { siteId, exclude, from, to }) {
+    const t = now();
+    const days = Q.range({ from, to: to || isoDay(t) });
+    const ex = exclude || [];
     const out = await Promise.all(
       apps.map(async (app) => {
         try {
-          return { repo: app.repo, ...split(db, siteId, exclude || [], app, await get(app.repo)) };
+          const releases = await fresh(db, app);
+          const s = split(db, siteId, ex, app, releases, t);
+          const q = { siteId, type: app.type, name: app.name, exclude: ex };
+          return { repo: app.repo, ...s, ...history(db, q, app, releases, s.releases, days, t) };
         } catch (e) {
           console.error(`[meatlytics] github ${app.repo}:`, e.message);
           return { repo: app.repo, error: 'unavailable', releases: [], totals: null };
@@ -160,7 +309,7 @@ function createGithub(opts) {
     return { configured: apps.length > 0, apps: out };
   }
 
-  return { apps, report };
+  return { apps, report, poll };
 }
 
-module.exports = { createGithub, createReleases, normalize, split };
+module.exports = { createGithub, createReleases, normalize, split, record };

@@ -24,7 +24,7 @@ async function fetchPeer(peer, qs) {
   }
 }
 
-// ctx: { store, siteId, peers }. qs: raw query string ('from=...&to=...') forwarded to peers as-is.
+// ctx: { store, siteId, peers, purchaseList }. qs: raw query string ('from=...&to=...') forwarded to peers as-is.
 async function overview(ctx, qs) {
   const sp = new URLSearchParams(qs);
   const local = {
@@ -35,6 +35,7 @@ async function overview(ctx, qs) {
       from: sp.get('from') || undefined,
       to: sp.get('to') || undefined,
       tag: sp.get('tag') || undefined,
+      purchaseList: ctx.purchaseList,
       compare: sp.get('compare') === 'prev',
     }),
   };

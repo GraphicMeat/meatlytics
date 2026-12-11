@@ -11,7 +11,7 @@ gate, not a promise.
 
 ```
 tracker         1.8 KB gzipped   (hard-gated at 3 KB — GA is ~50 KB, Plausible ~1 KB with fewer features)
-dashboard      13.7 KB gzipped   single self-contained HTML file, no framework
+dashboard      18.6 KB gzipped   single self-contained HTML file, no framework (72 KB raw budget)
 dependencies    1                (better-sqlite3)
 collect
 throughput      ~139,000 req/s   measured on a laptop, sub-ms latency
@@ -23,10 +23,11 @@ Add one script tag. No configuration, no event wiring:
 
 - **Pageviews** — including SPA route changes (History API)
 - **Sessions, flows** — entry → path → exit chains with drop-off counts
-- **Funnels** — built ad-hoc in the dashboard from pages or custom events, computed retroactively — no pre-registration
+- **Funnels** — an automatic funnel to every goal (purchase, download, your busiest custom events) from the paths converting sessions share, plus an ad-hoc builder for pages or custom events, all computed retroactively with no pre-registration
+- **Purchases** — views of checkout/billing/donation success pages, auto-detected (or listed in Settings), as an Overview card with a rate per visitor
 - **Click + mouse heatmaps** — rendered as an overlay on your live page, per viewport class (mobile/tablet/desktop)
 - **Outbound links, file downloads, form submits** (form id only — never field values)
-- **New users vs updates** — opt-in: GitHub release download counts against website download clicks, per release, in the Downloads tab
+- **New users vs updates** — opt-in: GitHub release download counts against website download clicks, per release and per day, plus an estimate of active installs from updates and update checks, in the Downloads tab
 - **Download conversions** — daily success rate (visitors who asked for a file ÷ visitors who saw the page), per page and per file, in the Downloads tab
 - **Scroll depth, time on page** (visible time, not wall-clock)
 - **Traffic sources** — referrer classification (search/social/direct) + UTM campaigns
@@ -70,6 +71,35 @@ from, not the redirect route — so the Downloads tab reads as a per-page
 conversion rate. A "download" means the visitor asked for the file; whether the
 bytes landed isn't observable when the asset is hosted elsewhere.
 
+### Purchases (success page views)
+
+A purchase is a visitor-day with a view of a success page, so a refresh on the
+same day counts once. No site code is needed: any page whose last path segments
+look like `purchase-success`, `billing-success.html`, `checkout/complete`,
+`order-confirmed`, `payment_thanks` or `donate/thanks` counts (`-`, `_` or `/`
+between the words, optional `.html`), and locale copies such as
+`/ja/billing-success.html` count too. A download `/thank-you.html` does not.
+If auto-detect picks the wrong pages, list your own under Settings > Purchase
+pages (one path per line, empty = auto-detect); an entry also matches any path
+that ends with it. `overview` returns `purchases` (current, `previous` and
+`filtered`, plus one per `timeseries` day) and `purchasePaths`, the pages it
+counted. It sees page views only: not refunds, not amounts, and not a buyer who
+closes the tab before the success page loads. In hub mode a peer on an older
+version that sends no `purchases` counts as 0.
+
+### Automatic funnels
+
+The Funnels tab opens with one funnel per goal, no builder needed: purchase,
+download, then the custom events the most sessions fired (up to 4). A goal
+needs 3 or more converting sessions. Its steps are the pages and events that
+converting sessions hit before their first goal hit, kept when at least 30% of
+them (and 2 or more) did, top 3, in the order they usually happen. Every
+session in the range is then walked through `All sessions -> steps -> goal`.
+`converted` counts sessions that reached the goal by any route; `coverage` is
+the share of those that followed the whole typical path, which is never all of
+them. `GET /gm/api/autofunnels` returns the same data and takes `from`, `to`
+and `tag`.
+
 ### New users vs updates (GitHub releases)
 
 GitHub counts every fetch of a release installer, whether it came from your
@@ -104,6 +134,7 @@ over that window; `null` under an hour), and the dashboard shows both.
 | `repo` | `owner/name` or a `github.com` URL |
 | `site` | What counts as "asked for the app": `download` (default — every file-download event), `download:<name>` (e.g. a `track()` call) or `event:<name>` (a custom event). Pick one signal per product; counting two double-counts |
 | `assets` | Regex of release files that count as installs. Default: `.dmg .exe .msi .deb .snap .rpm .AppImage`. Update-check files (`appcast.xml`, `latest.json`, `.sig`) never count |
+| `feeds` | Regex of the update-check files your in-app updater fetches. Default: `appcast.xml` (Sparkle) and `latest.json` (Tauri) |
 
 Both sides are estimates: GitHub counts fetches, the site counts visitor-days.
 Read the split as a trend: a click on an old version's file is counted in the
@@ -111,6 +142,30 @@ window it happened in, while GitHub credits it to that old release. A release sh
 dashboard) when its window opened before website tracking began or before the
 90-day raw retention, because the site count would read low and make every
 download look like an update.
+
+**Daily series and active users.** GitHub's counters are lifetime totals, so the
+server snapshots them every hour (and once shortly after boot) and stores the
+growth per release per day (tables `gh_seen` and `gh_daily`). The first
+snapshot is only a baseline: history starts that day (`since`), not with one
+spike of every past download, and the baseline day itself is never shown as a
+data day. A re-uploaded asset restarts its counter; that drop is clamped to 0.
+For the requested `from`/`to`, each app returns `daily`
+(`{date, installs, checks, site, newUsers, updates}`, split the same way per
+day) and `range` (their sums). `active` holds two estimates of the installed
+base:
+
+- `byUpdates`, `release`: the largest `updates` among the 5 newest releases with
+  website data. Every running install pulls each release once, so the
+  best-adopted recent release is a floor, not a count.
+- `checksPerDay`, `source`: update-check fetches (`feeds` files) a day, the mean
+  over the complete days of the last week (`source: 'daily'`), or before there
+  is one, the newest release open at least a day (`source: 'release'`). With
+  default updater settings each running install checks about once a day.
+  `null` when the repo publishes no feed file.
+
+Each release row also carries `checks` and `checksPerDay` over its window
+(`null` under a day). All of these count fetches, not people: a user with two
+Macs counts twice, a disabled updater counts zero.
 
 This is the one place the backend talks to a third party: it GETs public
 release metadata from `api.github.com`, at most once an hour per repo, and only
@@ -147,8 +202,9 @@ MEATLYTICS_VERSION=${GITHUB_SHA}    # e.g. in the systemd EnvironmentFile your C
 or pass `version` in the options (`version: false` turns it off). A full
 40-character SHA is shortened to 7. A page's own tag still wins, so a redesign
 tag runs on top of deploy versions. Each deploy then shows up in the tag menus
-and as a column in Compare's **All versions**, and Compare opens on the newest
-version against the one before it. Two things change once it's on: untagged
+(deploys under 50 visitors in a trailing "Small deploys" group) and as a row in
+Compare's **Versions**, and A vs B opens on the two newest versions with 50+
+visitors. Two things change once it's on: untagged
 now means traffic from before the upgrade (so `a=untagged` and `?tag=none` stop
 covering new data), and a tab left open across a deploy is counted as the new
 version, because the server stamps the version it is running.
@@ -181,13 +237,22 @@ version, because the server stamps the version it is running.
   daily. `by=<propKey>` splits each event by that prop, so `home_cta` becomes
   `home_cta:demo`, `home_cta:download` and so on. Events without the prop keep
   their bare name. A malformed segment returns `400 {"error": ...}`.
+  Each segment also has `goals.download` and `goals.purchase`
+  (`{uniques, rate}`: visitor-days with a download event, or a purchase page
+  view, over segment visitors). The top-level `goals` array and every event row
+  compare the two: `delta` (b.rate - a.rate), `lift` (delta / a.rate, `null`
+  from 0) and `sig`, a two-proportion z-test at 95% that is `false` whenever
+  either side has under 30 visitors.
 
-- **`GET /gm/api/compare?all=1[&by=<propKey>]`** compares every version at
-  once: `untagged` first (left out when it has no traffic), then each tag,
-  oldest first. It returns `segments`, an array of the per-segment stats above,
-  and `rows`, where each event carries one `cells` entry (`count`, `uniques`,
-  `rate`) per segment in the same order, zero-filled when that version never
-  fired it.
+- **`GET /gm/api/compare?all=1[&min=50][&by=<propKey>]`** compares every version
+  at once: `untagged` first (left out when it has no traffic), then each tag,
+  oldest first. Versions with fewer than `min` visitors (default 50, `0` = all)
+  are left out and counted in `hidden`, because deploy auto-tags make many tiny
+  ones. It returns `segments` (the per-segment stats above plus `first`/`last`
+  day), and `rows`, where each event carries one `cells` entry (`count`,
+  `uniques`, `rate`, `sig`) per segment in the same order, zero-filled when that
+  version never fired it. Each goal and cell's `sig` is against the previous
+  (older) segment returned.
 
 The redesign workflow: ship the new site with `data-tag="redesign-2026-09"` and
 fire the same CTA events on both versions (`gm('home_cta', { cta: 'demo' })`).
@@ -207,17 +272,23 @@ GET /gm/api/compare?a=untagged&b=tag:redesign-2026-09&by=cta
     { "name": "home_cta:demo",
       "a": { "count": 150, "uniques": 132, "rate": 0.0597 },
       "b": { "count": 41, "uniques": 37, "rate": 0.0898 },
-      "delta": 0.0301 }
-  ]
+      "delta": 0.0301, "lift": 0.504, "sig": false }
+  ],
+  "goals": [{ "goal": "download", "label": "Download rate", "a": { "uniques": 98, "rate": 0.0443 },
+              "b": { "uniques": 31, "rate": 0.0752 }, "delta": 0.0309, "lift": 0.698, "sig": true }, "..."]
 }
 ```
 
 `delta` is `b.rate - a.rate`, and rows are sorted by combined uniques. If the
 old site never set a tag, compare date ranges on either side of the launch
 instead: `a=date:2026-08-10..2026-09-09&b=date:2026-09-10..2026-10-09`. The
-dashboard's **Compare** view (`/_analytics#compare`) does all of this in a
-table: pick A and B from a tag dropdown (or a date range), or switch to
-**All versions** for one column per tag.
+dashboard's **Compare** view (`/_analytics#compare`) opens on **Versions**:
+one row per version, newest first, with download, purchase and top-event rates,
+each with its change against the older version, coloured only when `sig`.
+A row's **Before / after** button compares all traffic in that version's first
+days (up to 28) with as many days before it, which is the honest answer on a
+site that deploys often. **A vs B** picks two segments and leads with a verdict
+per goal and event: better, worse or no clear change.
 
 Tags live on raw events only, not in the daily rollups, so both sides of a
 comparison must fall inside the 90-day raw retention. Events recorded with
@@ -345,22 +416,25 @@ SQLite-backed store) and `middleware.stop()` (stops flush + nightly timers).
 | `POST /_analytics/api/passkeys/delete` | Delete a passkey (refuses the last one) | dashboard session |
 | `GET /_analytics/api/key` | Read the current `apiKey` | dashboard session |
 | `POST /_analytics/api/key/rotate` | Mint a new `apiKey` (400 if `opts.apiKey` overrides it) | dashboard session |
+| `GET /_analytics/api/purchases` | Purchase pages override: `{paths, detected}` (`detected` = pages counted now) | dashboard session |
+| `POST /_analytics/api/purchases` | Save the override (`{paths: [...]}`, empty = auto-detect) | dashboard session |
 | `GET /gm-overlay.js` | Heatmap overlay module (lazy-loaded, dashboard preview only) | public |
-| `GET /gm/api/overview` | Totals, bounce + engagement rate, timeseries; `?compare=prev` adds `previous` (same stats for the equal-length period before `from`) | Bearer `apiKey` or dashboard session |
+| `GET /gm/api/overview` | Totals, bounce + engagement rate, purchases, timeseries; `?compare=prev` adds `previous` (same stats for the equal-length period before `from`) | Bearer `apiKey` or dashboard session |
 | `GET /gm/api/pages` | Top pages | " |
 | `GET /gm/api/sources` | Referrer classes, domains, campaigns | " |
 | `GET /gm/api/flows` | Session path chains | " |
 | `GET /gm/api/funnel` | Ad-hoc funnel: `?steps=/,/pricing,signup` | " |
+| `GET /gm/api/autofunnels` | A funnel per goal (purchase, download, top 4 custom events with 3+ converting sessions): `[{goal, label, sessions, converted, rate, coverage, steps}]` | " |
 | `GET /gm/api/heatmap` | Click/mouse density per page + viewport | " (or short-lived overlay token) |
 | `GET /gm/api/realtime` | Active visitors, last 5 min | " |
 | `GET /gm/api/events` | Custom event counts; `?by=prop` splits names into `name:value` (400 on a bad key) | " |
 | `GET /gm/api/outbound` | Cross-origin link clicks: `[{host, path, count, uniques}]`, top 200 by count | " |
 | `GET /gm/api/conversions` | Download success rate: daily counts, per page, per file | " |
-| `GET /gm/api/releases` | New users vs updates per GitHub release (needs `github`; ignores `from`/`to`/`tag`) | " |
+| `GET /gm/api/releases` | New users vs updates per GitHub release, daily series for `from`/`to`, active-install estimates (needs `github`; ignores `tag`) | " |
 | `GET /gm/api/countries` | Visitors per country | " |
 | `GET /gm/api/platforms` | Browsers, OS, devices, languages | " |
 | `GET /gm/api/tags` | Tags seen (all retained data) + untagged, with visitors/pageviews/first/last day | " |
-| `GET /gm/api/compare` | Two segments side by side: `?a=untagged&b=tag:x[&by=prop]`, or every version: `?all=1` | " |
+| `GET /gm/api/compare` | Two segments side by side: `?a=untagged&b=tag:x[&by=prop]`, or every version: `?all=1[&min=50]` | " |
 | `GET /gm/world.svg` | World map asset for the dashboard | public |
 | `GET /gm/api/hub/overview` | All sites (local + peers) | " |
 
@@ -492,7 +566,7 @@ npm run build     # builds dist/gm.js + dist/dashboard.html, enforces size gates
 ```
 
 Size budgets are enforced by the build: tracker ≤ 3072 bytes gzipped,
-dashboard ≤ 60 KB raw.
+dashboard ≤ 72 KB raw.
 
 ## License
 

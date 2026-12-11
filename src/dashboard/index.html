@@ -48,6 +48,7 @@ canvas{width:100%;display:block}
 .chain .cnt{margin-left:auto;color:var(--mut);font-variant-numeric:tabular-nums}
 .fstep{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .fstep input{flex:1}
+summary{cursor:pointer;color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:.6px}
 .frow{margin:6px 0}
 .frow .meta{display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px}
 .frow .track{background:var(--panel2);border-radius:6px;height:26px;overflow:hidden}
@@ -109,6 +110,10 @@ iframe{width:100%;height:600px;border:1px solid var(--line);border-radius:10px;b
     <p class="mut">Still recorded. Overview shows a second row and Countries a second column without them. One path or URL per line.</p>
     <textarea id="exval" rows="3" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace" placeholder="/downloads"></textarea>
     <div class="row" style="margin-top:6px"><button type="button" id="saveex">Save</button><span class="mut" id="exmsg"></span></div>
+    <h3 style="margin-top:16px">Purchase pages</h3>
+    <p class="mut">Views of these pages count as Purchases in Overview. Empty = auto-detect success pages like /purchase-success or /billing-success.html. One path per line; locale copies like /ja/billing-success.html match automatically. Counting now: <span id="ppdet">-</span></p>
+    <textarea id="ppval" rows="3" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace" placeholder="/billing-success.html"></textarea>
+    <div class="row" style="margin-top:6px"><button type="button" id="savepp">Save</button><span class="mut" id="ppmsg"></span></div>
     <h3 style="margin-top:16px">API key</h3>
     <div class="row">
       <input id="apikeyval" readonly style="flex:1" value="">
@@ -232,13 +237,19 @@ function showApp(){ $('#login').style.display='none'; $('#app').classList.remove
 var TAGS=null;
 function loadTags(){
   return TAGS||(TAGS=api('tags').then(function(rows){
-    $('#tagSel').innerHTML='<option value="">All tags</option><option value="none">Untagged</option>'+
-      rows.filter(function(r){return r.tag}).map(function(r){return '<option value="'+esc(r.tag)+'">'+esc(r.tag)+'</option>'}).join('');
+    $('#tagSel').innerHTML='<option value="">All tags</option><option value="none">Untagged</option>'+tagOpts(rows,'');
     $('#tagSel').value=state.tag;
     return rows;
   }).catch(function(){ TAGS=null; return []; }));
 }
 $('#tagSel').onchange=function(){ state.tag=this.value; render(); };
+var SMALL=50; // versions under this many visitors are deploy noise: grouped last, hidden in Compare
+// <option>s for every tag (pre + tag as value), the small ones in a trailing group; dates: add first → last day.
+function tagOpts(rows,pre,dates){
+  function o(r){ return '<option value="'+esc(pre+r.tag)+'">'+esc(r.tag)+(dates?' · '+esc(r.first)+(r.last!==r.first?' → '+esc(r.last):''):'')+'</option>'; }
+  var t=rows.filter(function(r){return r.tag}), small=t.filter(function(r){return r.visitors<SMALL}).map(o).join('');
+  return t.filter(function(r){return r.visitors>=SMALL}).map(o).join('')+(small?'<optgroup label="Small deploys">'+small+'</optgroup>':'');
+}
 
 // ---------- b64url <-> ArrayBuffer ----------
 function b64uToBuf(s){
@@ -389,6 +400,8 @@ function loadSettings(){
   loadInvites();
   $('#exmsg').textContent='';
   call('GET','/_analytics/api/excludes').then(function(r){ $('#exval').value=((r.body&&r.body.paths)||[]).join('\n'); });
+  $('#ppmsg').textContent='';
+  call('GET','/_analytics/api/purchases').then(function(r){ ppShow(r.body); });
   call('GET','/_analytics/api/key').then(function(r){
     if(!r.body) return;
     apiKeyFull=r.body.apiKey; apiKeyOverridden=!!r.body.overridden;
@@ -421,6 +434,17 @@ $('#saveex').onclick=function(){
   call('POST','/_analytics/api/excludes',{paths:$('#exval').value.split('\n')}).then(function(r){
     if(!r.body || !r.body.paths){ $('#exmsg').textContent='Error'; return; }
     $('#exval').value=r.body.paths.join('\n'); $('#exmsg').textContent='Saved';
+    render();
+  });
+};
+function ppShow(b){
+  if(!b||!b.paths) return;
+  $('#ppval').value=b.paths.join('\n'); $('#ppdet').textContent=b.detected.length?b.detected.join(', '):'no such page seen yet';
+}
+$('#savepp').onclick=function(){
+  call('POST','/_analytics/api/purchases',{paths:$('#ppval').value.split('\n')}).then(function(r){
+    if(!r.body || !r.body.paths){ $('#ppmsg').textContent='Error'; return; }
+    ppShow(r.body); $('#ppmsg').textContent='Saved';
     render();
   });
 };
@@ -498,9 +522,9 @@ if(PEERS.length){
 // which: 'local' handled elsewhere; a peer name picks that one site; '__all__' sums every reachable site.
 // With ?compare=prev each site also carries .previous; it is summed the same way (only when all picked sites have it).
 function sumSites(datas){
-  var visitors=0,pageviews=0,durSum=0,bounceSum=0,engSum=0,engW=0,tsMap={};
+  var visitors=0,pageviews=0,purchases=0,durSum=0,bounceSum=0,engSum=0,engW=0,tsMap={};
   datas.forEach(function(d){
-    visitors+=d.visitors; pageviews+=d.pageviews;
+    visitors+=d.visitors; pageviews+=d.pageviews; purchases+=d.purchases||0; // peers on an older version send none
     durSum+=d.avgDuration*d.pageviews; bounceSum+=d.bounceRate*d.pageviews;
     if(typeof d.engagementRate==='number'){ var w=typeof d.sessions==='number'?d.sessions:d.pageviews; engSum+=d.engagementRate*w; engW+=w; }
     (d.timeseries||[]).forEach(function(row){
@@ -509,7 +533,7 @@ function sumSites(datas){
     });
   });
   var ts=Object.keys(tsMap).sort().map(function(k){return tsMap[k]});
-  return {visitors:visitors,pageviews:pageviews,avgDuration:pageviews?Math.round(durSum/pageviews):0,
+  return {visitors:visitors,pageviews:pageviews,purchases:purchases,avgDuration:pageviews?Math.round(durSum/pageviews):0,
     bounceRate:pageviews?bounceSum/pageviews:0,engagementRate:engW?engSum/engW:null,timeseries:ts};
 }
 function combineSites(sites, which){
@@ -595,7 +619,9 @@ function delta(o,prev,key,mode,fmt){
 function cards(o,prev){
   return '<div class="cards">'+card('Visitors',o.visitors,delta(o,prev,'visitors','rel',num))+card('Pageviews',o.pageviews,delta(o,prev,'pageviews','rel',num))+
     card('Avg time',fmtDur(o.avgDuration),delta(o,prev,'avgDuration','rel',fmtDur))+card('Bounce rate',pct(o.bounceRate),delta(o,prev,'bounceRate','ptinv',pct))+
-    card('Engaged',pctOrDash(o.engagementRate),delta(o,prev,'engagementRate','pt',pct))+'</div>';
+    card('Engaged',pctOrDash(o.engagementRate),delta(o,prev,'engagementRate','pt',pct))+
+    (o.purchases||(prev&&prev.purchases)?card('Purchases',o.purchases||0,delta(o,prev,'purchases','rel',num)+
+      '<div class="d">'+pct(o.visitors?(o.purchases||0)/o.visitors:0)+' of visitors</div>'):'')+'</div>';
 }
 // What the deltas compare against; raw events are kept 90 days, so a previous period older than that has no data.
 function prevNote(prev){
@@ -715,22 +741,53 @@ function renderDownloads(){
     renderReleases();
   }).catch(function(){ el.innerHTML='<p class="mut">No data</p>'; });
 }
-// New users vs updates per GitHub release; empty unless the server sets opts.github.
-// New = website clicks capped at GitHub's count, the rest = updaters + direct GitHub links.
+// New downloads vs updates per GitHub app (empty unless the server sets opts.github):
+// daily series from hourly snapshots, per-release table, active-install estimates.
 function renderReleases(){
-  api('releases').then(function(d){
+  api('releases?'+qs()).then(function(d){
     var el=$('#rel'); if(!el||!d.configured) return;
-    el.innerHTML=d.apps.map(function(a){
-      var t=a.totals;
-      return '<div class="panel"><h3>'+esc(a.repo)+' — new users vs updates</h3>'+
+    el.innerHTML=d.apps.map(function(a,i){
+      var t=a.totals, ac=a.active||{}, rg=a.daily&&a.daily.length?a.range:null, st='<div class="d">since '+(rg?esc(a.daily[0].date):'tracking')+'</div>';
+      return '<div class="panel"><h3>'+esc(a.repo)+' - new downloads vs updates</h3>'+
         (a.error||!t?'<p class="mut">GitHub unavailable</p>':
-          '<div class="cards">'+card('GitHub downloads',t.gh)+card('New users',t.newUsers)+card('Updates + direct',t.updates)+card('All-time GitHub',t.allTime)+'</div>'+
-          (relPlatforms(t).length>1?'<p class="mut" style="margin:0 0 8px">All-time by platform: '+relPlatformLine(t,t.platforms)+'</p>':'')+
+          '<div class="cards">'+card('New downloads',rg?rg.newUsers:t.newUsers,st)+card('Updates',rg?rg.updates:t.updates,st)+
+            (ac.byUpdates!=null?card('Active users (est.)',num(ac.byUpdates),'<div class="d">updated to '+esc(ac.release)+'</div>'):'')+
+            (ac.checksPerDay!=null?card('Daily active',num(Math.round(ac.checksPerDay)),'<div class="d">update checks / day</div>'):'')+'</div>'+
+          (rg?'<canvas id="relts'+i+'" height="220"></canvas>':'<p class="mut">Daily history collecting since '+esc(a.since||'the next refresh')+'</p>')+
+          (relPlatforms(t).length>1?'<p class="mut" style="margin:8px 0">All-time by platform: '+relPlatformLine(t,t.platforms)+'</p>':'')+
           relTable(a.releases,t)+
-          '<p class="mut" style="margin:8px 0 0">New = website clicks, capped at GitHub\'s count. Updates + direct = installer downloads the site did not send: in-app updaters and links straight to GitHub. Each release is measured from its publish time until the next; per hour = its GitHub downloads over that window (— under an hour). The first three cards cover '+t.releases+' of '+a.releases.length+' releases with website data (the rest show —); all-time GitHub counts every release.</p>')+
+          '<p class="mut" style="margin:8px 0 0">New = website download clicks, capped at GitHub\'s count. Updates = installer pulls the site did not send: in-app updaters plus direct GitHub links. '+
+          'Active users is an estimate from updates: every running install pulls each release once, so the best-adopted recent release is a floor. '+
+          'Daily active = update-check fetches (appcast.xml / latest.json), one per running install per day with default updater settings. Counts are fetches, not people. '+
+          'Chart: bars = new (accent) and updates (green) per day, line = update checks. Release rows are measured from publish until the next release; per hour and checks / day over that window (a dash when too short).</p>')+
         '</div>';
     }).join('');
+    d.apps.forEach(function(a,i){ if(a.daily&&a.daily.length) drawRel('relts'+i,a.daily); });
   }).catch(function(){});
+}
+// Stacked daily bars (new under updates) on one scale, update checks as a line on its own.
+function drawRel(id,data){
+  var c=$('#'+id); if(!c)return;
+  var dpr=window.devicePixelRatio||1, W=c.clientWidth, H=220;
+  c.width=W*dpr; c.height=H*dpr; var g=c.getContext('2d'); g.scale(dpr,dpr);
+  var pad=28, cw=W-pad*2, ch=H-pad*2, max=1, cmax=0;
+  data.forEach(function(d){ max=Math.max(max,d.installs); cmax=Math.max(cmax,d.checks); });
+  g.strokeStyle='#2a2a30'; g.lineWidth=1; g.font='11px system-ui';
+  for(var i=0;i<=4;i++){ var y=pad+ch*i/4; g.beginPath();g.moveTo(pad,y);g.lineTo(W-pad,y);g.stroke();
+    g.fillStyle='#8b8b93';g.fillText(Math.round(max*(1-i/4)),4,y+3); }
+  var n=data.length, bw=cw/n;
+  data.forEach(function(d,i){
+    var x=pad+i*bw+bw*0.2, w=bw*0.6, hn=d.newUsers/max*ch, hu=d.updates/max*ch;
+    g.fillStyle='rgba(232,69,31,.6)'; g.fillRect(x,pad+ch-hn,w,hn);
+    g.fillStyle='rgba(62,207,142,.6)'; g.fillRect(x,pad+ch-hn-hu,w,hu);
+  });
+  g.fillStyle='#8b8b93'; g.font='10px system-ui';
+  if(n>1){ g.fillText(data[0].date.slice(5),pad,H-8); g.fillText(data[n-1].date.slice(5),W-pad-24,H-8); }
+  if(!cmax) return;
+  g.textAlign='right'; g.fillText('line = update checks, peak '+cmax+' / day',W-pad,12); g.textAlign='left';
+  g.strokeStyle='#e8e8ea'; g.lineWidth=2; g.beginPath();
+  data.forEach(function(d,i){ var x=pad+i*bw+bw/2, y=pad+ch-d.checks/cmax*ch; i?g.lineTo(x,y):g.moveTo(x,y); });
+  g.stroke();
 }
 // Platforms seen across all releases, biggest first; the split is only worth showing with 2+.
 function relPlatforms(t){
@@ -745,12 +802,12 @@ function relTable(rows,t){
   if(!rows.length) return '<p class="mut">No releases</p>';
   function n(v){ return v==null?'—':v; }
   var multi=relPlatforms(t).length>1;
-  return '<table><tr><th>Release</th><th>Published</th><th class="n">GitHub</th><th class="n">New</th><th class="n">Updates + direct</th><th class="n">Per hour</th>'+(multi?'<th>Platforms</th>':'')+'</tr>'+
+  return '<div style="overflow-x:auto"><table><tr><th>Release</th><th>Published</th><th class="n">GitHub</th><th class="n">New</th><th class="n">Updates</th><th class="n">Per hour</th><th class="n">Checks / day</th>'+(multi?'<th>Platforms</th>':'')+'</tr>'+
     rows.slice(0,12).map(function(r){
       return '<tr><td>'+(r.url?'<a href="'+esc(r.url)+'" target="_blank" rel="noopener">'+esc(r.tag)+'</a>':esc(r.tag))+'</td>'+
         '<td>'+esc(r.published.slice(0,10))+'</td><td class="n">'+r.gh+'</td><td class="n">'+n(r.newUsers)+'</td><td class="n">'+n(r.updates)+'</td>'+
-        '<td class="n">'+relRate(r.perHour)+'</td>'+(multi?'<td>'+relPlatformLine(t,r.platforms)+'</td>':'')+'</tr>';
-    }).join('')+'</table>';
+        '<td class="n">'+relRate(r.perHour)+'</td><td class="n">'+relRate(r.checksPerDay)+'</td>'+(multi?'<td>'+relPlatformLine(t,r.platforms)+'</td>':'')+'</tr>';
+    }).join('')+'</table></div>';
 }
 function convPaths(rows){
   rows=(rows||[]).filter(function(r){return r.base||r.converted});
@@ -802,39 +859,39 @@ function drawRate(data){
   if(n>1){ g.fillText(data[0].date.slice(5),pad,H-8); g.fillText(data[n-1].date.slice(5),W-pad-24,H-8); }
 }
 
-// ---------- Compare (before/after, e.g. old site vs a redesign's data-tag) ----------
-// Segments are self-contained, so this builds its own query instead of qs():
-// tag:/untagged cover all retained data, date:A..B a fixed window.
-// Two modes: A vs B (pick two segments) or All versions (untagged + every tag).
+// ---------- Compare: did a change move conversions? ----------
+// Versions: one row per version, newest first, each rate vs the older neighbour.
+// A vs B: two segments, a verdict per goal and event. Segments are self-contained,
+// so this builds its own query instead of qs(): tag:/untagged cover all retained
+// data, date:A..B a fixed window.
 function day(n){ return new Date(Date.now()+n*864e5).toISOString().slice(0,10); }
-var cmpMode='pair'; try{ cmpMode=localStorage.getItem('gm.cmpmode')==='all'?'all':'pair'; }catch(e){}
+var cmpMode='versions', cmpAll=false; try{ cmpMode=localStorage.getItem('gm.cmpmode')==='pair'?'pair':'versions'; }catch(e){}
 function segLabel(s){ return s==='untagged'?'Untagged':s.indexOf('tag:')===0?s.slice(4):s.slice(5).replace('..',' → '); }
 function renderCompare(){
   // ids avoid 2-letter names: no doctype = quirks mode, where #ca would match the map's <path id="CA">
   if($('#cmpa')) return; // keep the inputs across range/tag changes
   function pick(k){ return k.toUpperCase()+' <select id="cmp'+k+'" style="max-width:300px"></select>'+
     '<span id="cmpd'+k+'" class="hidden"><input type="date" id="cmpf'+k+'"> → <input type="date" id="cmpt'+k+'"></span>'; }
-  $('#v-compare').innerHTML='<div class="panel"><h3>Compare versions</h3>'+
-    '<div class="row"><button id="cmppair">A vs B</button><button id="cmpall">All versions</button></div>'+
+  $('#v-compare').innerHTML='<div class="panel"><h3>Did a change move conversions?</h3>'+
+    '<div class="row"><button id="cmpvers">Versions</button><button id="cmppair">A vs B</button></div>'+
     '<div class="row" id="cmppick">'+pick('a')+pick('b')+'</div>'+
     '<div class="row">Split events by prop <input id="cmpby" placeholder="optional" style="width:120px"><button id="cmpgo" class="on">Compare</button></div>'+
     '<p class="mut" style="margin:0">Versions are the <code>data-tag</code> values on your site, or the deploy version when a page sets none; Untagged is traffic with neither. '+
-    'Tag segments cover all retained data (90 days); the toolbar range and tag do not apply here.</p></div><div id="cmpres"></div>';
+    'Tag segments cover all retained data (90 days); the toolbar range and tag do not apply here. '+
+    'Before / after compares all traffic in a version\'s first days (up to 28) with the same number of days before it, whatever later deploys did.</p></div><div id="cmpres"></div>';
   ['a','b'].forEach(function(k){
     $('#cmp'+k).onchange=function(){ $('#cmpd'+k).classList.toggle('hidden',this.value!=='date'); loadCompare(); };
     $('#cmpf'+k).onchange=$('#cmpt'+k).onchange=loadCompare;
   });
   $('#cmpgo').onclick=loadCompare;
   $('#cmppair').onclick=function(){ setCmpMode('pair'); };
-  $('#cmpall').onclick=function(){ setCmpMode('all'); };
-  // A/B default: the two newest tags (e.g. last deploy vs the one before), or
-  // untagged (old site) vs the only tag; no tags yet -> last week vs this week
+  $('#cmpvers').onclick=function(){ setCmpMode('versions'); };
+  // A/B default: the two newest versions with SMALL+ visitors, else the two
+  // newest tags, or untagged (old site) vs the only tag; no tags -> last week vs this week
   loadTags().then(function(rows){
-    var t=rows.filter(function(r){return r.tag});
-    var opts='<option value="untagged">Untagged</option>'+t.map(function(r){
-      return '<option value="tag:'+esc(r.tag)+'">'+esc(r.tag)+' · '+esc(r.first)+(r.last!==r.first?' → '+esc(r.last):'')+'</option>';
-    }).join('')+'<option value="date">Date range…</option>';
-    $('#cmpa').innerHTML=$('#cmpb').innerHTML=opts;
+    var t=rows.filter(function(r){return r.tag}), big=t.filter(function(r){return r.visitors>=SMALL});
+    if(big.length>1) t=big;
+    $('#cmpa').innerHTML=$('#cmpb').innerHTML='<option value="untagged">Untagged</option><option value="date">Date range…</option>'+tagOpts(rows,'tag:',true);
     $('#cmpfa').value=day(-13); $('#cmpta').value=day(-7); $('#cmpfb').value=day(-6); $('#cmptb').value=day(0);
     var a=!t.length?'date':t.length<2?'untagged':'tag:'+t[1].tag, b=t.length?'tag:'+t[0].tag:'date';
     $('#cmpa').value=a; $('#cmpb').value=b;
@@ -844,8 +901,8 @@ function renderCompare(){
 }
 function setCmpMode(m){
   cmpMode=m; try{ localStorage.setItem('gm.cmpmode',m); }catch(e){}
-  $('#cmppair').classList.toggle('on',m==='pair'); $('#cmpall').classList.toggle('on',m==='all');
-  $('#cmppick').style.display=m==='all'?'none':'';
+  $('#cmppair').classList.toggle('on',m==='pair'); $('#cmpvers').classList.toggle('on',m!=='pair');
+  $('#cmppick').style.display=m==='pair'?'':'none';
   loadCompare();
 }
 function cmpSeg(k){
@@ -853,50 +910,74 @@ function cmpSeg(k){
   return v==='date'?'date:'+$('#cmpf'+k).value+'..'+$('#cmpt'+k).value:v;
 }
 function loadCompare(){
-  var by=$('#cmpby').value.trim();
-  var q=(cmpMode==='all'?'all=1':'a='+encodeURIComponent(cmpSeg('a'))+'&b='+encodeURIComponent(cmpSeg('b')))+(by?'&by='+encodeURIComponent(by):'');
+  var by=$('#cmpby').value.trim(), pair=cmpMode==='pair';
+  var q=(pair?'a='+encodeURIComponent(cmpSeg('a'))+'&b='+encodeURIComponent(cmpSeg('b')):'all=1&min='+(cmpAll?0:SMALL))+(by?'&by='+encodeURIComponent(by):'');
   $('#cmpres').innerHTML='<p class="mut">Loading…</p>';
-  Promise.all([api('compare?'+q),loadTags()]).then(function(x){
-    var d=x[0];
+  api('compare?'+q).then(function(d){
     if(d.error){ $('#cmpres').innerHTML='<p class="mut">'+esc(d.error)+'</p>'; return; }
-    $('#cmpres').innerHTML=cmpMode==='all'?renderAllVersions(d,x[1]):renderPair(d);
+    $('#cmpres').innerHTML=pair?renderPair(d):renderVersions(d);
+    $$('.cmpba').forEach(function(b){ b.onclick=function(){ cmpBeforeAfter(b.dataset.f,b.dataset.l); }; });
+    if($('#cmpshow')) $('#cmpshow').onclick=function(){ cmpAll=!cmpAll; loadCompare(); };
   }).catch(function(){ $('#cmpres').innerHTML='<p class="mut">No data</p>'; });
 }
-function deltaCell(x){
-  var c=x>0?'var(--ok)':x<0?'var(--acc)':'var(--mut)';
+// [A from, A to, B from, B to]: B = the version's days capped at 28, A = as many days right before.
+function beforeAfter(f,l){
+  var D=864e5, s=Date.parse(f+'T00:00:00Z'), e=Math.min(Date.parse(l+'T00:00:00Z'),s+27*D), n=e-s+D;
+  function iso(t){ return new Date(t).toISOString().slice(0,10); }
+  return [iso(s-n),iso(s-D),iso(s),iso(e)];
+}
+function cmpBeforeAfter(f,l){
+  var w=beforeAfter(f,l);
+  ['a','b'].forEach(function(k,i){
+    $('#cmp'+k).value='date'; $('#cmpd'+k).classList.remove('hidden');
+    $('#cmpf'+k).value=w[i*2]; $('#cmpt'+k).value=w[i*2+1];
+  });
+  setCmpMode('pair');
+}
+// sig===false: not a clear change, so no colour.
+function deltaCell(x,sig){
+  var c=sig===false?'var(--mut)':x>0?'var(--ok)':x<0?'var(--acc)':'var(--mut)';
   return '<span style="color:'+c+'">'+(x>0?'+':'')+(x*100).toFixed(1)+' pts</span>';
 }
-var RATE_NOTE='<p class="mut" style="margin:8px 0 0">Rate = visitors who fired the event ÷ segment visitors.</p>';
+// Rate, and under it the change vs the older version: coloured only when significant.
+function rateCell(x,prev){
+  return '<td class="n" style="white-space:nowrap" title="'+x.uniques+' visitors">'+pct(x.rate)+
+    (prev?'<br><small>'+(x.sig?deltaCell(x.rate-prev.rate):'<span class="mut">~ noise</span>')+'</small>':'')+'</td>';
+}
+var RATE_NOTE='<p class="mut" style="margin:8px 0 0">Rate = visitors who reached the goal or fired the event ÷ segment visitors. '+
+  'A change counts as clear at 95% confidence with 30+ visitors a side; anything less is noise.</p>';
+function renderVersions(d){
+  var S=d.segments;
+  var tog=cmpAll?'<p class="mut" style="margin:8px 0 0">Showing every version. <button type="button" id="cmpshow">Hide small ones</button></p>':
+    d.hidden?'<p class="mut" style="margin:8px 0 0">'+d.hidden+' version'+(d.hidden>1?'s':'')+' under '+SMALL+' visitors hidden. <button type="button" id="cmpshow">Show all</button></p>':'';
+  if(!S.length) return '<p class="mut">No version with '+(cmpAll?'traffic':SMALL+'+ visitors')+' yet</p>'+tog;
+  var goals=[['download','Download rate'],['purchase','Purchase rate']].filter(function(g){ return S.some(function(s){return s.goals[g[0]].rate}); });
+  var ev=d.rows.slice(0,3).filter(function(r){ return r.cells.some(function(c){return c.rate}); });
+  return '<div class="panel"><h3>Versions</h3><div style="overflow-x:auto"><table><tr><th>Version</th><th class="n">Visitors</th><th class="n">Bounce</th><th class="n">Engaged</th>'+
+    goals.map(function(g){ return '<th class="n">'+g[1]+'</th>'; }).join('')+ev.map(function(r){ return '<th class="n">'+esc(r.name)+'</th>'; }).join('')+'<th></th></tr>'+
+    S.map(function(s,i){
+      var p=S[i-1];
+      return '<tr><td style="white-space:nowrap">'+esc(segLabel(s.segment))+'<br><small class="mut">'+esc(s.first)+(s.last!==s.first?' → '+esc(s.last):'')+'</small></td>'+
+        '<td class="n">'+s.visitors+'</td><td class="n">'+pct(s.bounceRate)+'</td><td class="n">'+pctOrDash(s.engagementRate)+'</td>'+
+        goals.map(function(g){ return rateCell(s.goals[g[0]],p&&p.goals[g[0]]); }).join('')+
+        ev.map(function(r){ return rateCell(r.cells[i],p&&r.cells[i-1]); }).join('')+
+        '<td>'+(s.segment!=='untagged'?'<button type="button" class="cmpba" data-f="'+esc(s.first)+'" data-l="'+esc(s.last)+'">Before / after</button>':'')+'</td></tr>';
+    }).reverse().join('')+'</table></div>'+tog+RATE_NOTE+'</div>';
+}
+function verdict(r){
+  return r.sig?(r.delta>0?'<b style="color:var(--ok)">better</b>':'<b style="color:var(--acc)">worse</b>'):'<span class="mut">no clear change</span>';
+}
 function renderPair(d){
   function seg(k,s){ return '<p class="mut" style="margin:0 0 6px">'+k+' · '+esc(segLabel(s.segment))+'</p><div class="cards">'+
     card('Visitors',s.visitors)+card('Pageviews',s.pageviews)+card('Sessions',s.sessions)+card('Bounce rate',pct(s.bounceRate))+card('Engaged',pctOrDash(s.engagementRate))+'</div>'; }
-  return seg('A',d.a)+seg('B',d.b)+'<div class="panel"><h3>Events</h3>'+(d.rows.length?
-    '<div style="overflow-x:auto"><table><tr><th>Event</th><th class="n">A uniques</th><th class="n">A rate</th><th class="n">B uniques</th><th class="n">B rate</th><th class="n">Δ rate</th></tr>'+
-    d.rows.map(function(r){
-      return '<tr><td>'+esc(r.name)+'</td><td class="n">'+r.a.uniques+'</td><td class="n">'+pct(r.a.rate)+'</td>'+
-        '<td class="n">'+r.b.uniques+'</td><td class="n">'+pct(r.b.rate)+'</td><td class="n">'+deltaCell(r.delta)+'</td></tr>';
-    }).join('')+'</table></div>':'<p class="mut">No custom events in either segment</p>')+RATE_NOTE+'</div>';
-}
-// One row per version for the stats; events get one column per version, each
-// cell = rate with its change vs the previous (older) version underneath.
-function renderAllVersions(d,tags){
-  if(!d.segments.length) return '<p class="mut">No traffic yet</p>';
-  var S=d.segments, first={};
-  tags.forEach(function(t){ if(t.tag) first['tag:'+t.tag]=t.first; });
-  return '<div class="panel"><h3>Versions</h3><div style="overflow-x:auto"><table><tr><th>Version</th><th class="n">Visitors</th><th class="n">Pageviews</th><th class="n">Sessions</th><th class="n">Bounce</th><th class="n">Engaged</th></tr>'+
-    S.map(function(s){
-      return '<tr><td style="white-space:nowrap">'+esc(segLabel(s.segment))+(first[s.segment]?' <small class="mut">'+esc(first[s.segment])+'</small>':'')+'</td><td class="n">'+s.visitors+'</td><td class="n">'+s.pageviews+'</td><td class="n">'+s.sessions+'</td>'+
-        '<td class="n">'+pct(s.bounceRate)+'</td><td class="n">'+pctOrDash(s.engagementRate)+'</td></tr>';
-    }).join('')+'</table></div></div>'+
-    '<div class="panel"><h3>Event rate by version</h3>'+(d.rows.length?
-    '<div style="overflow-x:auto"><table><tr><th>Event</th>'+S.map(function(s){ return '<th class="n" style="white-space:nowrap">'+esc(segLabel(s.segment))+'</th>'; }).join('')+'</tr>'+
-    d.rows.map(function(r){
-      return '<tr><td>'+esc(r.name)+'</td>'+r.cells.map(function(c,i){
-        return '<td class="n" style="white-space:nowrap" title="'+c.uniques+' visitors, '+c.count+' events">'+pct(c.rate)+
-          (i?'<br><small>'+deltaCell(c.rate-r.cells[i-1].rate)+'</small>':'')+'</td>';
-      }).join('')+'</tr>';
-    }).join('')+'</table></div>':'<p class="mut">No custom events in any version</p>')+
-    RATE_NOTE.replace('</p>',' Change is vs the version to its left.</p>')+'</div>';
+  var rows=d.goals.filter(function(g){ return g.a.rate||g.b.rate; }).concat(d.rows);
+  return '<div class="panel"><h3>Verdict</h3>'+(rows.length?
+    '<div style="overflow-x:auto"><table><tr><th>Goal / event</th><th class="n">A rate</th><th class="n">B rate</th><th class="n">Change</th><th class="n">Lift</th><th>Verdict</th></tr>'+
+    rows.map(function(r){
+      return '<tr><td>'+(r.goal?'<b>'+esc(r.label)+'</b>':esc(r.name))+'</td><td class="n" title="'+r.a.uniques+' visitors">'+pct(r.a.rate)+'</td>'+
+        '<td class="n" title="'+r.b.uniques+' visitors">'+pct(r.b.rate)+'</td><td class="n">'+deltaCell(r.delta,r.sig)+'</td>'+
+        '<td class="n">'+(r.lift==null?'–':(r.lift>0?'+':'')+Math.round(r.lift*100)+'%')+'</td><td>'+verdict(r)+'</td></tr>';
+    }).join('')+'</table></div>':'<p class="mut">No goals or custom events in either segment</p>')+RATE_NOTE+'</div>'+seg('A',d.a)+seg('B',d.b);
 }
 
 // ---------- Flows ----------
@@ -919,15 +1000,25 @@ function loadFlows(){
 }
 
 // ---------- Funnels ----------
-var fsteps=[{t:'path',v:''},{t:'path',v:''}];
+// Automatic funnels to each goal first; the hand-built one sits in a <details> below.
+var fsteps=[{t:'path',v:''},{t:'path',v:''}], fopen=false;
 function renderFunnels(){
   var el=$('#v-funnels');
-  el.innerHTML='<div class="panel"><h3>Funnel builder</h3><div id="builder"></div>'+
-    '<div class="row"><button id="addstep">+ Step</button><button id="compute" class="on">Compute</button></div></div>'+
-    '<div class="panel"><h3>Result</h3><div id="fresult"><p class="mut">Add 2–6 steps and compute.</p></div></div>';
+  el.innerHTML='<div id="autof"><p class="mut">Loading…</p></div>'+
+    '<details class="panel" id="custf"'+(fopen?' open':'')+'><summary>Custom funnel</summary><div id="builder" style="margin-top:12px"></div>'+
+    '<div class="row"><button id="addstep">+ Step</button><button id="compute" class="on">Compute</button></div>'+
+    '<div id="fresult"><p class="mut">Add 2–6 steps and compute.</p></div></details>';
+  $('#custf').ontoggle=function(){ fopen=this.open; };
   drawBuilder();
   $('#addstep').onclick=function(){ if(fsteps.length<6){fsteps.push({t:'path',v:''});drawBuilder();} };
   $('#compute').onclick=computeFunnel;
+  api('autofunnels?'+qs()).then(function(goals){
+    $('#autof').innerHTML=goals.length?goals.map(function(g){
+      return '<div class="panel"><h3>To '+esc(g.goal.indexOf('event:')?g.goal:g.label)+'</h3>'+
+        '<p class="mut" style="margin:0 0 8px">'+g.converted+' of '+g.sessions+' sessions ('+pct(g.rate)+') - typical path covers '+Math.round(g.coverage*100)+'% of conversions</p>'+
+        frows(g.steps)+'</div>';
+    }).join(''):'<div class="panel"><p class="mut">No goals reached in this range</p></div>';
+  }).catch(function(){ $('#autof').innerHTML=''; });
 }
 function drawBuilder(){
   $('#builder').innerHTML=fsteps.map(function(s,i){
@@ -944,16 +1035,17 @@ function drawBuilder(){
 function computeFunnel(){
   var steps=fsteps.filter(function(s){return s.v}).map(function(s){return s.t+':'+s.v}).join(',');
   if(fsteps.filter(function(s){return s.v}).length<2){ $('#fresult').innerHTML='<p class="mut">Need at least 2 filled steps.</p>'; return; }
-  api('funnel?'+qs()+'&steps='+encodeURIComponent(steps)).then(function(rows){
-    var base=rows.length?rows[0].entered:0;
-    $('#fresult').innerHTML=rows.map(function(r,i){
-      var w=base?(r.entered/base*100):0;
-      var drop=i<rows.length-1?(r.entered-r.converted):0;
-      return '<div class="frow"><div class="meta"><span>'+esc(r.step)+'</span><span>'+r.entered+' &middot; '+pct(r.rate)+'</span></div>'+
-        '<div class="track"><div class="fill" style="width:'+Math.max(w,3)+'%">'+r.entered+'</div></div>'+
-        (i<rows.length-1?'<div class="mut" style="font-size:12px;margin-top:2px">↓ '+drop+' dropped</div>':'')+'</div>';
-    }).join('');
-  });
+  api('funnel?'+qs()+'&steps='+encodeURIComponent(steps)).then(function(rows){ $('#fresult').innerHTML=frows(rows); });
+}
+// Bars sized against the first step, with the drop-off to the next one.
+function frows(rows){
+  var base=rows.length?rows[0].entered:0;
+  return rows.map(function(r,i){
+    var w=base?(r.entered/base*100):0, nx=rows[i+1];
+    return '<div class="frow"><div class="meta"><span>'+esc(r.step)+'</span><span>'+r.entered+' &middot; '+pct(r.rate)+'</span></div>'+
+      '<div class="track"><div class="fill" style="width:'+Math.max(w,3)+'%">'+r.entered+'</div></div>'+
+      (nx?'<div class="mut" style="font-size:12px;margin-top:2px">↓ '+(r.entered-nx.entered)+' dropped</div>':'')+'</div>';
+  }).join('');
 }
 
 // ---------- Heatmaps ----------

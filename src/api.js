@@ -18,14 +18,15 @@ function parseSteps(raw) {
     });
 }
 
-// Owner-managed list in meta (Settings > Excluded paths); already normalized on save.
-function excludePaths(store) {
+// Owner-managed lists in meta (Settings > Excluded paths / Purchase pages); already normalized on save.
+function metaList(store, key) {
   try {
-    return JSON.parse(store.metaGet('excludePaths') || '[]');
+    return JSON.parse(store.metaGet(key) || '[]');
   } catch {
     return [];
   }
 }
+const excludePaths = (store) => metaList(store, 'excludePaths');
 
 function json(res, obj, code = 200) {
   res.statusCode = code;
@@ -48,12 +49,13 @@ function handle(req, res, url, ctx) {
     tag: sp.get('tag') || undefined,
   };
   const exclude = excludePaths(ctx.store);
+  const purchaseList = metaList(ctx.store, 'purchasePaths');
 
   switch (p) {
     case '/gm/api/token':
       return json(res, { token: ctx.auth.makeHeatToken() }), true;
     case '/gm/api/overview':
-      return json(res, Q.overview(db, { ...base, exclude, compare: sp.get('compare') === 'prev' })), true;
+      return json(res, Q.overview(db, { ...base, exclude, purchaseList, compare: sp.get('compare') === 'prev' })), true;
     case '/gm/api/pages':
       return json(res, Q.pages(db, base)), true;
     case '/gm/api/sources':
@@ -62,6 +64,8 @@ function handle(req, res, url, ctx) {
       return json(res, Q.flows(db, { ...base, depth: Math.max(2, Math.min(6, +sp.get('depth') || 3)) })), true;
     case '/gm/api/funnel':
       return json(res, Q.funnel(db, { ...base, steps: parseSteps(sp.get('steps')) })), true;
+    case '/gm/api/autofunnels':
+      return json(res, Q.autoFunnels(db, { ...base, purchaseList })), true;
     case '/gm/api/heatmap':
       return json(res, Q.heatmap(db, {
         siteId: ctx.siteId,
@@ -82,8 +86,8 @@ function handle(req, res, url, ctx) {
     case '/gm/api/conversions':
       return json(res, Q.conversions(db, { ...base, exclude })), true;
     case '/gm/api/releases':
-      // Range and tag don't apply: each release is measured over its own latest-release window.
-      ctx.github.report(db, { siteId: ctx.siteId, exclude }).then((data) => json(res, data));
+      // from/to bound the daily series; release rows keep their own latest-release windows; tag doesn't apply.
+      ctx.github.report(db, { siteId: ctx.siteId, exclude, from: base.from, to: base.to }).then((data) => json(res, data));
       return true;
     case '/gm/api/countries':
       return json(res, Q.countries(db, { ...base, exclude })), true;
@@ -93,17 +97,20 @@ function handle(req, res, url, ctx) {
       return json(res, Q.tags(db, base)), true;
     case '/gm/api/compare': {
       // Segments carry their own tag; ?tag= is ignored here, ?from/&to bound tag segments.
-      // ?all=1: untagged + every tag as N columns instead of a/b.
+      // ?all=1: untagged + every tag instead of a/b; &min= hides versions under that many visitors (default 50, 0 = all).
       const by = sp.get('by') || undefined;
-      const r = sp.get('all') === '1' ? Q.compareAll(db, { ...base, by }) : Q.compare(db, { ...base, a: sp.get('a'), b: sp.get('b'), by });
+      const min = sp.has('min') ? Math.max(0, parseInt(sp.get('min'), 10) || 0) : undefined;
+      const r = sp.get('all') === '1'
+        ? Q.compareAll(db, { ...base, by, purchaseList, min })
+        : Q.compare(db, { ...base, a: sp.get('a'), b: sp.get('b'), by, purchaseList });
       return json(res, r, r.error ? 400 : 200), true;
     }
     case '/gm/api/hub/overview':
-      hub.overview({ store: ctx.store, siteId: ctx.siteId, peers: ctx.peers }, sp.toString()).then((data) => json(res, data));
+      hub.overview({ store: ctx.store, siteId: ctx.siteId, peers: ctx.peers, purchaseList }, sp.toString()).then((data) => json(res, data));
       return true;
     default:
       return json(res, { error: 'not found' }, 404), true;
   }
 }
 
-module.exports = { handle, parseSteps, excludePaths };
+module.exports = { handle, parseSteps, excludePaths, metaList };
