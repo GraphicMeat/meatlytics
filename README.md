@@ -93,7 +93,9 @@ The Funnels tab opens with one funnel per goal, no builder needed: purchase,
 download, then the custom events the most sessions fired (up to 4). A goal
 needs 3 or more converting sessions. Its steps are the pages and events that
 converting sessions hit before their first goal hit, kept when at least 30% of
-them (and 2 or more) did, top 3, in the order they usually happen. Every
+them (and 2 or more) did, up to 3, in the order they usually happen. A step
+is added only while that share of converting sessions still walks the whole
+path, so two popular pages from different visitors never form one. Every
 session in the range is then walked through `All sessions -> steps -> goal`.
 `converted` counts sessions that reached the goal by any route; `coverage` is
 the share of those that followed the whole typical path, which is never all of

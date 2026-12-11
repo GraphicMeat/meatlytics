@@ -338,7 +338,8 @@ function funnel(db, opts) {
 // then the custom events the most sessions fired (max 4); a goal needs >= 3
 // converting sessions. Steps = path/event tokens that converting sessions hit
 // before their first goal hit (so never the goal itself): in >= 30% of them and
-// >= 2 sessions, top 3 by support, ordered by mean index of first occurrence.
+// >= 2 sessions, up to 3 by support, ordered by mean index of first occurrence,
+// each kept only if that many converting sessions still complete the path.
 // Counted like funnel(): ordered pointer over every session in range.
 // coverage = sessions completing the whole path / converted; a typical path
 // never covers every conversion.
@@ -393,12 +394,20 @@ function autoFunnels(db, opts) {
       });
     }
     const floor = Math.max(2, pre.length * 0.3);
-    const picked = Object.keys(stat)
-      .filter((t) => stat[t].n >= floor)
-      .sort((x, y) => stat[y].n - stat[x].n || (x < y ? -1 : 1))
-      .slice(0, 3)
-      .sort((x, y) => stat[x].pos / stat[x].n - stat[y].pos / stat[y].n);
-    const chain = [...picked.map((t) => (ev) => tok(ev) === t), g.hit];
+    const byPos = (x, y) => stat[x].pos / stat[x].n - stat[y].pos / stat[y].n;
+    const chainOf = (ts) => [...ts.map((t) => (ev) => tok(ev) === t), g.hit];
+    // A step joins only while enough converting sessions still walk the whole
+    // ordered path: two popular pages from different visitors are not a path.
+    let picked = [];
+    for (const t of Object.keys(stat)
+      .filter((k) => stat[k].n >= floor)
+      .sort((x, y) => stat[y].n - stat[x].n || (x < y ? -1 : 1))) {
+      if (picked.length === 3) break;
+      const next = [...picked, t].sort(byPos);
+      const ch = chainOf(next);
+      if (pre.filter((evs) => reach(ch.slice(0, -1), evs, (is, ev) => is(ev)) === next.length).length >= floor) picked = next;
+    }
+    const chain = chainOf(picked);
     const entered = new Array(chain.length).fill(0);
     for (const evs of sessions) {
       for (let i = reach(chain, evs, (is, ev) => is(ev)); i > 0; ) entered[--i]++;

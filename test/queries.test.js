@@ -820,24 +820,45 @@ test('autoFunnels: steps discovered before the goal, ordered by mean first posit
   try {
     seedFunnels(store);
     const [buy, dl, signup] = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD });
-    // support: / 3, /pricing 3, /checkout 2 of 3; position puts /pricing before /checkout
+    // support: / 3, /pricing 3, /checkout 2 of 3; position puts / before /pricing. /checkout
+    // is left out: only s1 walks all three in order, under the 2-session floor.
     assert.deepStrictEqual(buy.steps.map((s) => [s.step, s.type, s.entered]), [
-      ['All sessions', 'all', 13], ['/', 'path', 9], ['/pricing', 'path', 3], ['/checkout', 'path', 1], ['Purchase', 'purchase', 1],
+      ['All sessions', 'all', 13], ['/', 'path', 9], ['/pricing', 'path', 3], ['Purchase', 'purchase', 2],
     ]);
-    assert.deepStrictEqual([buy.converted, buy.rate, buy.coverage], [3, 3 / 13, 1 / 3]);
+    assert.deepStrictEqual([buy.converted, buy.rate, buy.coverage], [3, 3 / 13, 2 / 3]);
     assert.strictEqual(buy.steps[1].rate, 9 / 13);
     assert.ok(buy.label);
 
     assert.deepStrictEqual(dl.steps.map((s) => [s.step, s.type, s.entered]), [
-      ['All sessions', 'all', 13], ['/', 'path', 9], ['/docs', 'path', 1], ['Download', 'download', 1],
+      ['All sessions', 'all', 13], ['/', 'path', 9], ['Download', 'download', 2],
     ]);
-    assert.deepStrictEqual([dl.converted, dl.coverage], [3, 1 / 3]);
+    assert.deepStrictEqual([dl.converted, dl.coverage], [3, 2 / 3]); // / then /docs is s7 alone: /docs left out
 
     // /blog is in one converting session only: under the >= 2 sessions floor; goal token never a step
     assert.deepStrictEqual(signup.steps.map((s) => [s.step, s.type, s.entered]), [
       ['All sessions', 'all', 13], ['/', 'path', 9], ['signup', 'event', 2],
     ]);
     assert.deepStrictEqual([signup.converted, signup.rate, signup.coverage], [3, 3 / 13, 2 / 3]);
+  } finally {
+    store.close();
+  }
+});
+
+test('autoFunnels: steps that never share a session are not chained into a path nobody walked', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    let m = 0;
+    const ev = (sid, type, x) => ({ ts: at(FD, '10:00') + m++ * 1000, site_id: SITE, visitor: 'v' + sid, session_id: sid, type, ...x });
+    // Half the converters come through /a, half through /b: each has the support, together they cover nobody.
+    store.insertEvents(
+      ['a1', 'a2', 'b1', 'b2'].flatMap((sid) => [
+        ev(sid, 'pageview', { path: '/' + sid[0] }),
+        ev(sid, 'custom', { path: '/' + sid[0], name: 'tour' }),
+      ])
+    );
+    const [tour] = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD });
+    assert.deepStrictEqual(tour.steps.map((s) => [s.step, s.entered]), [['All sessions', 4], ['/a', 2], ['tour', 2]]);
+    assert.deepStrictEqual([tour.converted, tour.coverage], [4, 0.5]);
   } finally {
     store.close();
   }
