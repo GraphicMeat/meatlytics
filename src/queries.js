@@ -401,7 +401,9 @@ function autoFunnels(db, opts) {
     let picked = [];
     for (const t of Object.keys(stat)
       .filter((k) => stat[k].n >= floor)
-      .sort((x, y) => stat[y].n - stat[x].n || (x < y ? -1 : 1))) {
+      .sort((x, y) => stat[y].n - stat[x].n || (x < y ? -1 : 1))
+      .slice(0, 12)) {
+      // 12: the beacon is public, so the candidate list is attacker-sized; each one costs a walk of pre.
       if (picked.length === 3) break;
       const next = [...picked, t].sort(byPos);
       const ch = chainOf(next);
