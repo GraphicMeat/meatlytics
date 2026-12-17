@@ -335,7 +335,8 @@ function funnel(db, opts) {
 }
 
 // A funnel to every goal, no builder: purchase (a purchase page), download,
-// then the custom events the most sessions fired (max 4); a goal needs >= 3
+// then the custom events the most sessions fired (max 4) or, if set, the owner's
+// opts.goalList (max 8, list order); a goal needs >= 3
 // converting sessions. Steps = path/event tokens that converting sessions hit
 // before their first goal hit (so never the goal itself): in >= 30% of them and
 // >= 2 sessions, up to 3 by support, ordered by mean index of first occurrence,
@@ -363,15 +364,21 @@ function autoFunnels(db, opts) {
     { goal: 'purchase', label: 'Purchase', type: 'purchase', hit: (ev) => ev.type === 'pageview' && pset.has(ev.path) },
     { goal: 'download', label: 'Download', type: 'download', hit: (ev) => ev.type === 'download' },
   ];
-  const fired = {};
-  for (const evs of sessions) {
-    for (const n of new Set(evs.filter((e) => e.type === 'custom' && e.name).map((e) => e.name))) fired[n] = (fired[n] || 0) + 1;
+  const eventGoal = (n) => goals.push({ goal: 'event:' + n, label: n, type: 'event', hit: (ev) => ev.type === 'custom' && ev.name === n });
+  if (opts.goalList && opts.goalList.length) {
+    // Owner's pick (Funnels > Goals) replaces the top 4.
+    opts.goalList.slice(0, 8).forEach(eventGoal);
+  } else {
+    const fired = {};
+    for (const evs of sessions) {
+      for (const n of new Set(evs.filter((e) => e.type === 'custom' && e.name).map((e) => e.name))) fired[n] = (fired[n] || 0) + 1;
+    }
+    Object.keys(fired)
+      .filter((n) => fired[n] >= 3)
+      .sort((x, y) => fired[y] - fired[x] || (x < y ? -1 : 1))
+      .slice(0, 4)
+      .forEach(eventGoal);
   }
-  Object.keys(fired)
-    .filter((n) => fired[n] >= 3)
-    .sort((x, y) => fired[y] - fired[x] || (x < y ? -1 : 1))
-    .slice(0, 4)
-    .forEach((n) => goals.push({ goal: 'event:' + n, label: n, type: 'event', hit: (ev) => ev.type === 'custom' && ev.name === n }));
 
   const out = [];
   for (const g of goals) {
@@ -433,6 +440,19 @@ function autoFunnels(db, opts) {
     });
   }
   return out;
+}
+
+// Custom events in range for the Goals picker, most sessions first.
+function goalEvents(db, opts) {
+  const { from, to } = range(opts);
+  return db
+    .prepare(
+      `SELECT name, COUNT(DISTINCT session_id) sessions FROM events
+       WHERE site_id=@siteId AND type='custom' AND name IS NOT NULL AND name<>''
+         AND ${DAY} BETWEEN @from AND @to
+       GROUP BY name ORDER BY sessions DESC, name LIMIT 50`
+    )
+    .all({ siteId: opts.siteId, from, to });
 }
 
 // Download conversions. "Success" = a download event (tracker click on a file
@@ -782,4 +802,4 @@ function compareAll(db, opts) {
   return { segments, rows, hidden };
 }
 
-module.exports = { PROP_KEY, PURCHASE_RE, purchasePaths, overview, previousRange, pages, sources, flows, funnel, autoFunnels, conversions, signalSince, signalCount, signalDaily, heatmap, realtime, eventsList, outbound, countries, platforms, tags, compare, compareAll, sig, range, vwClause, normalizeExcludes };
+module.exports = { PROP_KEY, PURCHASE_RE, purchasePaths, overview, previousRange, pages, sources, flows, funnel, autoFunnels, goalEvents, conversions, signalSince, signalCount, signalDaily, heatmap, realtime, eventsList, outbound, countries, platforms, tags, compare, compareAll, sig, range, vwClause, normalizeExcludes };

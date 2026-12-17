@@ -878,6 +878,107 @@ test('autoFunnels: tag filter, purchase override list, empty range', () => {
   }
 });
 
+// ---------- goal picker ----------
+
+// Events per session: big1-big4 in 5/5/4/4 sessions, web_checkout_start in 3 (6th by volume).
+function seedGoalVolume(store) {
+  let m = 0;
+  const cu = (sid, name) => ({ ts: at(FD, '11:00') + m++ * 1000, site_id: SITE, visitor: 'v' + sid, session_id: sid, type: 'custom', path: '/', name });
+  const rows = [];
+  for (let i = 1; i <= 5; i++) {
+    const sid = 'g' + i;
+    rows.push({ ts: at(FD, '11:00') + m++ * 1000, site_id: SITE, visitor: 'v' + sid, session_id: sid, type: 'pageview', path: '/' });
+    rows.push(cu(sid, 'big1'), cu(sid, 'big2'));
+    if (i <= 4) rows.push(cu(sid, 'big3'), cu(sid, 'big4'));
+    if (i <= 3) rows.push(cu(sid, 'web_checkout_start'));
+  }
+  store.insertEvents(rows);
+}
+
+test('autoFunnels goalList: a picked event outside the top 4 gets a funnel', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedGoalVolume(store);
+    const auto = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD });
+    assert.deepStrictEqual(auto.map((g) => g.goal), ['event:big1', 'event:big2', 'event:big3', 'event:big4']);
+    const f = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD, goalList: ['web_checkout_start'] });
+    assert.deepStrictEqual(f.map((g) => g.goal), ['event:web_checkout_start']);
+    assert.deepStrictEqual([f[0].label, f[0].converted, f[0].steps.at(-1).type], ['web_checkout_start', 3, 'event']);
+    // empty list = automatic
+    assert.deepStrictEqual(Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD, goalList: [] }), auto);
+  } finally {
+    store.close();
+  }
+});
+
+test('autoFunnels goalList: unpicked events are gone, purchase and download stay first', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedFunnels(store);
+    assert.deepStrictEqual(Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD, goalList: ['nope'] }).map((g) => g.goal), ['purchase', 'download']);
+  } finally {
+    store.close();
+  }
+});
+
+test('autoFunnels goalList: a picked event under 3 converting sessions is omitted', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    seedFunnels(store);
+    const f = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD, goalList: ['newsletter', 'signup'] });
+    assert.deepStrictEqual(f.map((g) => g.goal), ['purchase', 'download', 'event:signup']);
+  } finally {
+    store.close();
+  }
+});
+
+test('autoFunnels goalList: list order, first 8 only', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    let m = 0;
+    const rows = [];
+    const names = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9'];
+    for (const sid of ['x1', 'x2', 'x3']) {
+      for (const n of names) rows.push({ ts: at(FD, '12:00') + m++ * 1000, site_id: SITE, visitor: 'v' + sid, session_id: sid, type: 'custom', path: '/', name: n });
+    }
+    store.insertEvents(rows);
+    const list = ['e9', 'e3', 'e1', 'e7', 'e2', 'e8', 'e4', 'e6', 'e5'];
+    const f = Q.autoFunnels(store.db, { siteId: SITE, from: FD, to: FD, goalList: list });
+    assert.deepStrictEqual(f.map((g) => g.goal), list.slice(0, 8).map((n) => 'event:' + n));
+  } finally {
+    store.close();
+  }
+});
+
+test('goalEvents: custom names by distinct sessions desc then name, in range, max 50', () => {
+  const store = openStore(tmpDbPath());
+  try {
+    let m = 0;
+    const ev = (sid, day, type, name) => ({ ts: at(day, '10:00') + m++ * 1000, site_id: SITE, visitor: 'v' + sid, session_id: sid, type, path: '/', name });
+    store.insertEvents([
+      ev('a', FD, 'custom', 'zeta'), ev('b', FD, 'custom', 'zeta'),
+      ev('a', FD, 'custom', 'alpha'), ev('b', FD, 'custom', 'alpha'),
+      ev('a', FD, 'custom', 'solo'), ev('a', FD, 'custom', 'solo'), ev('a', FD, 'custom', 'solo'), // one session, three fires
+      ev('c', FD, 'download', 'App.dmg'), ev('d', FD, 'download', 'App.dmg'), ev('e', FD, 'download', 'App.dmg'),
+      ev('c', FD, 'pageview', null),
+      ev('c', FD, 'custom', ''), ev('d', FD, 'custom', ''), ev('e', FD, 'custom', ''),
+      ev('c', FD, 'custom', null),
+      ev('f', '2026-10-09', 'custom', 'old'), ev('g', '2026-10-09', 'custom', 'old'), ev('h', '2026-10-09', 'custom', 'old'),
+    ]);
+    assert.deepStrictEqual(Q.goalEvents(store.db, { siteId: SITE, from: FD, to: FD }), [
+      { name: 'alpha', sessions: 2 }, { name: 'zeta', sessions: 2 }, { name: 'solo', sessions: 1 },
+    ]);
+    const many = [];
+    for (let i = 0; i < 55; i++) many.push(ev('m' + i, FD, 'custom', 'n' + String(i).padStart(2, '0')));
+    store.insertEvents(many);
+    const all = Q.goalEvents(store.db, { siteId: SITE, from: FD, to: FD });
+    assert.strictEqual(all.length, 50);
+    assert.deepStrictEqual(all.slice(0, 4).map((e) => e.name), ['alpha', 'zeta', 'n00', 'n01']);
+  } finally {
+    store.close();
+  }
+});
+
 // ---------- compare: significance, goals, small deploys ----------
 
 test('sig: two-proportion z-test at 95%, false under 30 per side or with no variance', () => {

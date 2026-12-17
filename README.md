@@ -90,12 +90,16 @@ version that sends no `purchases` counts as 0.
 ### Automatic funnels
 
 The Funnels tab opens with one funnel per goal, no builder needed: purchase,
-download, then the custom events the most sessions fired (up to 4). A goal
-needs 3 or more converting sessions. Its steps are the pages and events that
-converting sessions hit before their first goal hit, kept when at least 30% of
-them (and 2 or more) did, up to 3, in the order they usually happen. A step
-is added only while that share of converting sessions still walks the whole
-path, so two popular pages from different visitors never form one. Every
+download, then the custom events the most sessions fired (up to 4). The Goals
+control in the Funnels tab (dashboard session only) lets you tick which custom
+events get a funnel instead, up to 8; picked events replace the top 4, and
+`Automatic` goes back to it. A goal, picked or not, needs 3 or more converting
+sessions in the range; a picked one under that shows a one-line note. Its
+steps are the pages and events that converting sessions hit before their first
+goal hit, kept when at least 30% of them (and 2 or more) did, up to 3, in the
+order they usually happen. A step is added only while that share of converting
+sessions still walks the whole path, so two popular pages from different
+visitors never form one. Every
 session in the range is then walked through `All sessions -> steps -> goal`.
 `converted` counts sessions that reached the goal by any route; `coverage` is
 the share of those that followed the whole typical path, which is never all of
@@ -420,13 +424,15 @@ SQLite-backed store) and `middleware.stop()` (stops flush + nightly timers).
 | `POST /_analytics/api/key/rotate` | Mint a new `apiKey` (400 if `opts.apiKey` overrides it) | dashboard session |
 | `GET /_analytics/api/purchases` | Purchase pages override: `{paths, detected}` (`detected` = pages counted now) | dashboard session |
 | `POST /_analytics/api/purchases` | Save the override (`{paths: [...]}`, empty = auto-detect) | dashboard session |
+| `GET /_analytics/api/goals` | Funnel goals: `{goals, events}` (`events` = custom events in `from`/`to` by sessions, plus saved goals not seen) | dashboard session |
+| `POST /_analytics/api/goals` | Save the picked goals (`{goals: [...]}`, max 8, empty = top 4 automatic) | dashboard session |
 | `GET /gm-overlay.js` | Heatmap overlay module (lazy-loaded, dashboard preview only) | public |
 | `GET /gm/api/overview` | Totals, bounce + engagement rate, purchases, timeseries; `?compare=prev` adds `previous` (same stats for the equal-length period before `from`) | Bearer `apiKey` or dashboard session |
 | `GET /gm/api/pages` | Top pages | " |
 | `GET /gm/api/sources` | Referrer classes, domains, campaigns | " |
 | `GET /gm/api/flows` | Session path chains | " |
 | `GET /gm/api/funnel` | Ad-hoc funnel: `?steps=/,/pricing,signup` | " |
-| `GET /gm/api/autofunnels` | A funnel per goal (purchase, download, top 4 custom events with 3+ converting sessions): `[{goal, label, sessions, converted, rate, coverage, steps}]` | " |
+| `GET /gm/api/autofunnels` | A funnel per goal (purchase, download, then the picked goals or else the top 4 custom events; each needs 3+ converting sessions): `[{goal, label, sessions, converted, rate, coverage, steps}]` | " |
 | `GET /gm/api/heatmap` | Click/mouse density per page + viewport | " (or short-lived overlay token) |
 | `GET /gm/api/realtime` | Active visitors, last 5 min | " |
 | `GET /gm/api/events` | Custom event counts; `?by=prop` splits names into `name:value` (400 on a bad key) | " |

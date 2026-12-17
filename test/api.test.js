@@ -345,6 +345,59 @@ test('purchase pages: session-only settings route, override list normalized, ove
   }
 });
 
+test('funnel goals: session-only route, list normalized, autofunnels honours it', async () => {
+  const { mw, server } = makeApp();
+  try {
+    await request(server).get('/_analytics/api/goals').expect(401);
+    await request(server).post('/_analytics/api/goals').send({ goals: ['a'] }).expect(401);
+    await request(server).get('/_analytics/api/goals').set('Authorization', 'Bearer ' + KEY).expect(401); // api key is not a session
+    await request(server).post('/_analytics/api/goals').set('Authorization', 'Bearer ' + KEY).send({ goals: ['a'] }).expect(401);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const rows = [];
+    let m = 0;
+    for (const v of ['a', 'b', 'c', 'd']) {
+      rows.push({ ts: Date.now() + m++, site_id: 'test', visitor: v, session_id: 's' + v, type: 'pageview', path: '/' });
+      rows.push({ ts: Date.now() + m++, site_id: 'test', visitor: v, session_id: 's' + v, type: 'custom', path: '/', name: 'big' });
+      if (v !== 'd') rows.push({ ts: Date.now() + m++, site_id: 'test', visitor: v, session_id: 's' + v, type: 'custom', path: '/', name: 'rare' });
+    }
+    mw.store.insertEvents(rows);
+    const login = await request(server).get('/_analytics/login?key=' + KEY).expect(302);
+    const cookie = login.headers['set-cookie'][0].split(';')[0];
+    const q = `?from=${today}&to=${today}`;
+
+    const empty = await request(server).get('/_analytics/api/goals' + q).set('Cookie', cookie).expect(200);
+    assert.deepStrictEqual(empty.body, { goals: [], events: [{ name: 'big', sessions: 4 }, { name: 'rare', sessions: 3 }] });
+    const off = await request(server).get('/_analytics/api/goals?from=2026-01-01&to=2026-01-01').set('Cookie', cookie).expect(200);
+    assert.deepStrictEqual(off.body.events, []); // from/to are read from the query string
+
+    const saved = await request(server)
+      .post('/_analytics/api/goals')
+      .set('Cookie', cookie)
+      .send({ goals: [1, null, 'rare', '', '   ', 'rare', 'x'.repeat(256), 'ghost', ' pad ', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8'] })
+      .expect(200);
+    // names are matched exactly as collected, so padding is kept
+    assert.deepStrictEqual(saved.body, { goals: ['rare', 'ghost', ' pad ', 'g3', 'g4', 'g5', 'g6', 'g7'] });
+    const got = await request(server).get('/_analytics/api/goals' + q).set('Cookie', cookie).expect(200);
+    assert.deepStrictEqual(got.body.goals, saved.body.goals);
+    assert.deepStrictEqual(got.body.events.slice(0, 3), [{ name: 'big', sessions: 4 }, { name: 'rare', sessions: 3 }, { name: 'ghost', sessions: 0 }]);
+    assert.strictEqual(got.body.events.length, 9); // every saved goal listed once
+
+    await request(server).post('/_analytics/api/goals').set('Cookie', cookie).send({ goals: 'rare' }).expect(400, { error: 'bad-request' });
+    await request(server).post('/_analytics/api/goals').set('Cookie', cookie).send({ nope: 1 }).expect(400);
+
+    const auth = { Authorization: 'Bearer ' + KEY };
+    const picked = await request(server).get('/gm/api/autofunnels' + q).set(auth).expect(200);
+    assert.deepStrictEqual(picked.body.map((g) => g.goal), ['event:rare']);
+    await request(server).post('/_analytics/api/goals').set('Cookie', cookie).send({ goals: [] }).expect(200, { goals: [] });
+    const auto = await request(server).get('/gm/api/autofunnels' + q).set(auth).expect(200);
+    assert.deepStrictEqual(auto.body.map((g) => g.goal), ['event:big', 'event:rare']);
+  } finally {
+    mw.stop();
+    server.close();
+  }
+});
+
 test('autofunnels + compare ?min= over HTTP, auth-gated', async () => {
   const { mw, server } = makeApp();
   try {

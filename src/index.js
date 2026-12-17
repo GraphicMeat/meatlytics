@@ -7,7 +7,7 @@ const { createCollector } = require('./collect');
 const { createAuth } = require('./auth');
 const webauthn = require('./webauthn');
 const api = require('./api');
-const { normalizeExcludes, purchasePaths } = require('./queries');
+const { normalizeExcludes, purchasePaths, goalEvents } = require('./queries');
 const { createGithub } = require('./github');
 
 const PLACEHOLDER_JS = '/* meatlytics: tracker not built yet (run `npm run build`) */\n';
@@ -168,6 +168,9 @@ module.exports = function analytics(opts) {
 
   // Purchase pages setting: the owner's list plus the paths it currently counts.
   const purchaseBody = (paths) => ({ paths, detected: purchasePaths(store.db, { siteId: opts.siteId, list: paths }) });
+  // Funnels > Goals: custom event names exactly as collected (untrimmed, up to 255), deduped, max 8.
+  const normalizeGoals = (list) =>
+    list.filter((v, i, a) => typeof v === 'string' && v.trim() && v.length <= 255 && a.indexOf(v) === i).slice(0, 8);
 
   function mw(req, res, next) {
     const p = (req.url || '').split('?')[0];
@@ -384,6 +387,25 @@ module.exports = function analytics(opts) {
         const paths = normalizeExcludes(body.paths).filter(Boolean); // '/' would match every page
         store.metaSet('purchasePaths', JSON.stringify(paths));
         sendJson(res, purchaseBody(paths));
+      });
+    }
+
+    if (m === 'GET' && p === '/_analytics/api/goals') {
+      if (!auth.isSession(req)) return unauthorized(res);
+      const sp = new URL(req.url, 'http://localhost').searchParams;
+      const goals = api.metaList(store, 'funnelGoals');
+      const events = goalEvents(store.db, { siteId: opts.siteId, from: sp.get('from') || undefined, to: sp.get('to') || undefined });
+      for (const name of goals) if (!events.some((e) => e.name === name)) events.push({ name, sessions: 0 });
+      return sendJson(res, { goals, events });
+    }
+
+    if (m === 'POST' && p === '/_analytics/api/goals') {
+      if (!auth.isSession(req)) return unauthorized(res);
+      return readBody(req, (body) => {
+        if (!body || !Array.isArray(body.goals)) return sendJson(res, { error: 'bad-request' }, 400);
+        const goals = normalizeGoals(body.goals);
+        store.metaSet('funnelGoals', JSON.stringify(goals));
+        sendJson(res, { goals });
       });
     }
 

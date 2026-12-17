@@ -1001,24 +1001,60 @@ function loadFlows(){
 
 // ---------- Funnels ----------
 // Automatic funnels to each goal first; the hand-built one sits in a <details> below.
-var fsteps=[{t:'path',v:''},{t:'path',v:''}], fopen=false;
+var fsteps=[{t:'path',v:''},{t:'path',v:''}], fopen=false, gopen=false;
 function renderFunnels(){
   var el=$('#v-funnels');
   el.innerHTML='<div id="autof"><p class="mut">Loading…</p></div>'+
+    // hidden until /_analytics/api/goals answers: apiKey-only viewers have no session
+    '<details class="panel hidden" id="goalf"'+(gopen?' open':'')+'><summary>Goals</summary><div id="goalbody" style="margin-top:12px"></div></details>'+
     '<details class="panel" id="custf"'+(fopen?' open':'')+'><summary>Custom funnel</summary><div id="builder" style="margin-top:12px"></div>'+
     '<div class="row"><button id="addstep">+ Step</button><button id="compute" class="on">Compute</button></div>'+
     '<div id="fresult"><p class="mut">Add 2–6 steps and compute.</p></div></details>';
   $('#custf').ontoggle=function(){ fopen=this.open; };
+  $('#goalf').ontoggle=function(){ gopen=this.open; };
   drawBuilder();
   $('#addstep').onclick=function(){ if(fsteps.length<6){fsteps.push({t:'path',v:''});drawBuilder();} };
   $('#compute').onclick=computeFunnel;
-  api('autofunnels?'+qs()).then(function(goals){
-    $('#autof').innerHTML=goals.length?goals.map(function(g){
+  Promise.all([api('autofunnels?'+qs()), call('GET','/_analytics/api/goals?'+qs()).catch(function(){ return null; })]).then(function(r){
+    var goals=r[0], gs=r[1]&&r[1].ok&&r[1].body&&r[1].body.events?r[1].body:null;
+    $('#autof').innerHTML=(goals.length?goals.map(function(g){
       return '<div class="panel"><h3>To '+esc(g.goal.indexOf('event:')?g.goal:g.label)+'</h3>'+
         '<p class="mut" style="margin:0 0 8px">'+g.converted+' of '+g.sessions+' sessions ('+pct(g.rate)+') - typical path covers '+Math.round(g.coverage*100)+'% of conversions</p>'+
         frows(g.steps)+'</div>';
-    }).join(''):'<div class="panel"><p class="mut">No goals reached in this range</p></div>';
+    }).join(''):'<div class="panel"><p class="mut">No goals reached in this range</p></div>')+
+      (gs?goalGaps(gs.goals,goals).map(function(n){
+        return '<div class="panel"><p class="mut" style="margin:0">To '+esc(n)+': fewer than 3 converting sessions in this range</p></div>';
+      }).join(''):'');
+    if(gs) drawGoals(gs,goals);
   }).catch(function(){ $('#autof').innerHTML=''; });
+}
+function drawGoals(gs,auto){
+  $('#goalbody').innerHTML='<p class="mut" style="margin:0 0 8px">Tick the events that get a funnel. Automatic = the 4 most fired.</p>'+
+    '<p style="margin:0 0 8px">'+(gs.goals.length?'Picked':'Automatic')+'</p>'+goalRows(gs.events,gs.goals,auto)+
+    '<div class="row"><button id="goalsave" class="on">Save</button><button id="goalauto">Automatic</button><span id="goalmsg" class="mut"></span></div>';
+  $('#goalf').classList.remove('hidden');
+  function save(list){
+    call('POST','/_analytics/api/goals',{goals:list}).then(function(r){
+      if(!r.ok){ $('#goalmsg').textContent='Error'; return; }
+      renderFunnels();
+    });
+  }
+  $('#goalsave').onclick=function(){ save($$('#goalbody .gpick').filter(function(c){ return c.checked; }).map(function(c){ return c.value; })); };
+  $('#goalauto').onclick=function(){ save([]); };
+}
+// Picker rows. Ticked: the saved list, else the event goals the automatic view shows now.
+function goalRows(events,saved,auto){
+  var on=saved.length?saved:auto.filter(function(g){ return g.goal.indexOf('event:')===0; }).map(function(g){ return g.goal.slice(6); });
+  // a ticked name outside the 50 listed (tag filter, flood of names) still gets a row, or saving would drop it
+  return events.concat(on.filter(function(n){ return !events.some(function(e){ return e.name===n; }); }).map(function(n){ return {name:n,sessions:0}; })).map(function(e){
+    return '<label class="row" style="margin:0 0 4px"><input type="checkbox" class="gpick" value="'+esc(e.name)+'"'+(on.indexOf(e.name)>=0?' checked':'')+'>'+
+      esc(e.name)+' <span class="mut">'+e.sessions+'</span></label>';
+  }).join('');
+}
+// Saved goals with no funnel in this range (under 3 converting sessions).
+function goalGaps(saved,auto){
+  var have=auto.map(function(g){ return g.goal; });
+  return saved.filter(function(n){ return have.indexOf('event:'+n)<0; });
 }
 function drawBuilder(){
   $('#builder').innerHTML=fsteps.map(function(s,i){

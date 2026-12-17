@@ -108,3 +108,44 @@ test('before/after windows: B = the version capped at 28 days, A = equal length 
   assert.deepEqual(w('2026-10-01', '2026-12-01'), ['2026-09-03', '2026-09-30', '2026-10-01', '2026-10-28']);
   assert.deepEqual(w('2026-10-01', '2026-10-01'), ['2026-09-30', '2026-09-30', '2026-10-01', '2026-10-01']);
 });
+
+test('funnels tab: Goals details sits between the automatic funnels and the custom builder', () => {
+  const src = slice('renderFunnels');
+  assert.match(src, /id="autof"[\s\S]*<details class="panel[^"]*" id="goalf"[^>]*><summary>Goals<\/summary>[\s\S]*id="custf"/);
+  assert.match(src, /call\('GET','\/_analytics\/api\/goals\?'\+qs\(\)\)/);
+  // quirks mode: no two-letter ids in the funnels/goals code
+  for (const m of (src + slice('drawGoals') + slice('goalRows')).matchAll(/id="([^"]*)"/g)) assert.ok(m[1].length > 2, m[1]);
+});
+
+const AUTO = [{ goal: 'purchase', label: 'Purchase' }, { goal: 'event:signup', label: 'signup' }, { goal: 'event:<b>', label: '<b>' }];
+const EVENTS = [{ name: 'signup', sessions: 9 }, { name: '<b>', sessions: 4 }, { name: 'rare"x', sessions: 1 }];
+const ticked = (html) => [...html.matchAll(/<input type="checkbox"[^>]*value="([^"]*)"([^>]*)>/g)].filter((m) => / checked/.test(m[2])).map((m) => m[1]);
+
+test('goalRows: nothing saved ticks the event goals shown now; saved ticks exactly the saved list', () => {
+  const auto = run(['esc', 'goalRows'], 'goalRows(' + JSON.stringify([EVENTS, [], AUTO]).slice(1, -1) + ')');
+  assert.deepEqual(ticked(auto), ['signup', '&lt;b&gt;']);
+  const saved = run(['esc', 'goalRows'], 'goalRows(' + JSON.stringify([EVENTS, ['rare"x'], AUTO]).slice(1, -1) + ')');
+  assert.deepEqual(ticked(saved), ['rare&quot;x']);
+});
+
+test('goalRows: a ticked name missing from the listed events still gets a row', () => {
+  const html = run(['esc', 'goalRows'], 'goalRows(' + JSON.stringify([EVENTS, ['signup', 'far'], AUTO]).slice(1, -1) + ')');
+  assert.deepEqual(ticked(html), ['signup', 'far']);
+  assert.strictEqual([...html.matchAll(/<input /g)].length, 4);
+});
+
+test('goalRows: event names are escaped, never raw markup', () => {
+  const html = run(['esc', 'goalRows'], 'goalRows(' + JSON.stringify([EVENTS, [], AUTO]).slice(1, -1) + ')');
+  assert.ok(!html.includes('<b>'));
+  assert.ok(!html.includes('rare"x'));
+  assert.match(html, /&lt;b&gt;/);
+});
+
+test('goalGaps: saved goals the automatic view has no funnel for, in saved order', () => {
+  const gaps = run(['goalGaps'], 'goalGaps(' + JSON.stringify([['rare', 'signup', 'ghost'], AUTO]).slice(1, -1) + ')');
+  assert.deepEqual(JSON.parse(JSON.stringify(gaps)), ['rare', 'ghost']);
+});
+
+test('funnels + goals code parses', () => {
+  run(['esc', 'goalRows', 'goalGaps', 'drawGoals', 'renderFunnels'], '0');
+});

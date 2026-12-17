@@ -18,7 +18,7 @@ function parseSteps(raw) {
     });
 }
 
-// Owner-managed lists in meta (Settings > Excluded paths / Purchase pages); already normalized on save.
+// Owner-managed lists in meta (Settings > Excluded paths / Purchase pages, Funnels > Goals); already normalized on save.
 function metaList(store, key) {
   try {
     return JSON.parse(store.metaGet(key) || '[]');
@@ -65,7 +65,7 @@ function handle(req, res, url, ctx) {
     case '/gm/api/funnel':
       return json(res, Q.funnel(db, { ...base, steps: parseSteps(sp.get('steps')) })), true;
     case '/gm/api/autofunnels':
-      return json(res, Q.autoFunnels(db, { ...base, purchaseList })), true;
+      return json(res, Q.autoFunnels(db, { ...base, purchaseList, goalList: metaList(ctx.store, 'funnelGoals') })), true;
     case '/gm/api/heatmap':
       return json(res, Q.heatmap(db, {
         siteId: ctx.siteId,
