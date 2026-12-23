@@ -43,6 +43,46 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE INDEX IF NOT EXISTS idx_events_site_ts ON events(site_id, ts);
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
 
+-- Only written by the host application after payment confirmation.
+CREATE TABLE IF NOT EXISTS sales(
+  site_id TEXT NOT NULL, order_hash TEXT NOT NULL, ts INTEGER NOT NULL,
+  amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL,
+  source TEXT, medium TEXT, campaign TEXT, tag TEXT, session_id TEXT, provider TEXT,
+  PRIMARY KEY(site_id, order_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_sales_site_ts ON sales(site_id, ts);
+
+-- An adjustment may arrive before its payment. Reconcile on read by order and currency.
+CREATE TABLE IF NOT EXISTS adjustments(
+  site_id TEXT NOT NULL, order_hash TEXT NOT NULL, adjustment_hash TEXT NOT NULL,
+  currency TEXT NOT NULL, ts INTEGER NOT NULL, kind TEXT NOT NULL, amount_minor INTEGER NOT NULL,
+  PRIMARY KEY(site_id, order_hash, adjustment_hash)
+);
+CREATE TABLE IF NOT EXISTS checkout_context(
+  site_id TEXT NOT NULL, provider TEXT NOT NULL, token_hash TEXT NOT NULL,
+  ts INTEGER NOT NULL, attribution TEXT NOT NULL,
+  PRIMARY KEY(site_id, provider, token_hash)
+);
+-- PaymentIntent -> invoice -> subscription -> checkout token. Stripe
+-- delivers these links in separate snapshot events, in arbitrary order.
+CREATE TABLE IF NOT EXISTS stripe_links(
+  site_id TEXT NOT NULL, child_hash TEXT NOT NULL, parent_hash TEXT NOT NULL,
+  ts INTEGER NOT NULL, PRIMARY KEY(site_id, child_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_stripe_parent ON stripe_links(site_id, parent_hash);
+-- Subscription invoice -> subscription -> checkout token. The incoming
+-- subscription and invoice IDs share a numeric namespace, so hash typed IDs.
+CREATE TABLE IF NOT EXISTS lemonsqueezy_links(
+  site_id TEXT NOT NULL, child_hash TEXT NOT NULL, parent_hash TEXT NOT NULL,
+  ts INTEGER NOT NULL, PRIMARY KEY(site_id, child_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_lemonsqueezy_parent ON lemonsqueezy_links(site_id, parent_hash);
+CREATE TABLE IF NOT EXISTS returning_sessions(
+  site_id TEXT NOT NULL, session_id TEXT NOT NULL, person TEXT NOT NULL, ts INTEGER NOT NULL,
+  PRIMARY KEY(site_id, session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_returning_person ON returning_sessions(site_id, person, ts);
+
 CREATE TABLE IF NOT EXISTS daily_stats(
   date TEXT, site_id TEXT, path TEXT,
   visitors INTEGER, pageviews INTEGER, total_duration INTEGER, bounces INTEGER,
@@ -105,13 +145,15 @@ class Store {
     // Default 0644 leaks it to every other local account on a shared box.
     // Touch + chmod BEFORE opening: SQLite copies the main file's mode onto
     // the -wal/-shm sidecars it creates. Existing files get fixed on next boot.
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
-    fs.closeSync(fs.openSync(dbPath, 'a', 0o600));
-    fs.chmodSync(dbPath, 0o600);
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
+      fs.closeSync(fs.openSync(dbPath, 'a', 0o600));
+      fs.chmodSync(dbPath, 0o600);
+    }
     this.db = new Database(dbPath);
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = NORMAL');
-    for (const sfx of ['-wal', '-shm']) {
+    for (const sfx of dbPath === ':memory:' ? [] : ['-wal', '-shm']) {
       try {
         fs.chmodSync(dbPath + sfx, 0o600);
       } catch {
@@ -129,6 +171,11 @@ class Store {
     // After the migration, not in SCHEMA: on an old DB the tag column only exists from here.
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_events_site_tag_ts ON events(site_id, tag, ts)');
 
+    const saleCols = this.db.prepare('PRAGMA table_info(sales)').all().map(c => c.name);
+    for (const col of ['session_id', 'provider']) {
+      if (!saleCols.includes(col)) this.db.exec(`ALTER TABLE sales ADD COLUMN ${col} TEXT`);
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_sales_session ON sales(site_id, session_id, currency)');
     this._insert = this.db.prepare(
       `INSERT INTO events (${EVENT_COLS.join(',')}) VALUES (${EVENT_COLS.map((c) => '@' + c).join(',')})`
     );
@@ -237,6 +284,9 @@ class Store {
   prune(retentionDays = 90) {
     const cutoff = Date.now() - retentionDays * 86400000;
     this.db.prepare('DELETE FROM events WHERE ts < ?').run(cutoff);
+    for (const table of ['sales', 'adjustments', 'checkout_context', 'stripe_links', 'lemonsqueezy_links', 'returning_sessions']) {
+      this.db.prepare(`DELETE FROM ${table} WHERE ts < ?`).run(cutoff);
+    }
     this.db.prepare('DELETE FROM sessions WHERE last_ts < ?').run(cutoff);
   }
 

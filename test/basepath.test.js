@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
-const request = require('supertest');
+const request = require('./request');
 const analytics = require('../src/index');
 const { buildDashboard } = require('../scripts/build');
 const { tmpDbPath } = require('./helpers');
@@ -23,8 +23,8 @@ test('dashboard with basePath rewrites api + world.svg fetches to the prefix', a
   const { mw, server } = makeApp({ basePath: '/s/x' });
   const res = await request(server).get('/_analytics').expect(200);
   assert.match(res.text, /var BASE = '\/s\/x'/);
-  assert.match(res.text, /fetch\(BASE\+'\/gm\/api\/'/);
-  assert.match(res.text, /fetch\(BASE\+'\/gm\/world\.svg'/);
+  assert.match(res.text, /fetch\(BASE\+['"]\/gm\/api\/['"]/);
+  assert.match(res.text, /fetch\(BASE\+['"]\/gm\/world\.svg['"]/);
   assert.ok(!/%BASE%/.test(res.text), 'basePath placeholder was substituted');
   mw.stop();
 });
@@ -35,8 +35,8 @@ test('dashboard without basePath keeps default unprefixed paths', async () => {
   const res = await request(server).get('/_analytics').expect(200);
   assert.match(res.text, /var BASE = ''/);
   assert.ok(!/%BASE%/.test(res.text), 'basePath placeholder was substituted');
-  assert.match(res.text, /fetch\(BASE\+'\/gm\/api\/'/);
-  assert.match(res.text, /fetch\(BASE\+'\/gm\/world\.svg'/);
+  assert.match(res.text, /fetch\(BASE\+['"]\/gm\/api\/['"]/);
+  assert.match(res.text, /fetch\(BASE\+['"]\/gm\/world\.svg['"]/);
   mw.stop();
 });
 

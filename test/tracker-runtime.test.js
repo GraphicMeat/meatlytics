@@ -118,8 +118,8 @@ function makeSandbox(opts = {}) {
       const t = targetName === 'window' ? win : doc;
       (t._listeners[type] || []).forEach((fn) => fn(payload));
     },
-    load() {
-      vm.runInContext(SRC_TEXT, sandbox, { filename: 'gm.js' });
+    load(source = SRC_TEXT) {
+      vm.runInContext(source, sandbox, { filename: 'gm.js' });
     },
     // Flush the buffer: hide the doc, fire visibilitychange, return the
     // most recent sendBeacon payload's events array.
@@ -418,4 +418,131 @@ test('tracker: no tag -> payload has no g key', () => {
   s.load();
   s.flush();
   assert.ok(!('g' in s.beacons[0].body));
+});
+
+test('data-attribution sends the landing page before the normal batching interval', () => {
+  const s = makeSandbox({ search: '?utm_source=news' });
+  s.doc.currentScript.dataset.attribution = '';
+  s.load();
+  assert.equal(s.beacons.length, 1);
+  assert.equal(s.beacons[0].body.e[0].u.s, 'news');
+});
+
+const connected = require('../scripts/build').build().connected;
+const refs = { stripe: 'a1'.repeat(24), paddle: 'b2'.repeat(24), lemonsqueezy: 'c3'.repeat(24) };
+function element(kind, attrs = {}) {
+  return {
+    ...attrs,
+    matches(selector) { return selector.split(',').includes(kind); },
+    hasAttribute(name) { return name in this; },
+    getAttribute(name) { return this[name] ?? null; },
+    setAttribute(name, value) { this[name] = value; },
+  };
+}
+
+async function startCheckout(nodes, options = {}, tokens = refs) {
+  const s = makeSandbox({ scriptSrc: 'https://site.test/shop/gm.js', search: '?utm_source=social', ...options });
+  s.doc.querySelectorAll = () => nodes;
+  s.sandbox.MutationObserver = class {
+    constructor(observer) { s.observe = observer; }
+    observe() {}
+  };
+  s.sandbox.fetch = async (path, req) => {
+    s.beacons.push({ path, req, body: JSON.parse(req.body) });
+    return { headers: { get: name => name === 'X-GM-Checkout' && tokens && JSON.stringify(tokens) } };
+  };
+  s.load(connected);
+  await new Promise(resolve => setImmediate(resolve));
+  return s;
+}
+
+test('connected tracker sends one immediate landing and fills supported links and widgets', async () => {
+  const link = href => element('a[href]', { href });
+  const a = link('https://buy.stripe.com/test_abc?offer=two%20months#deal');
+  const b = link('https://shop.lemonsqueezy.com/checkout/buy/slug?checkout[custom][coupon]=abc');
+  const button = element('stripe-buy-button');
+  const table = element('stripe-pricing-table');
+  const paddle = element('.paddle_button[data-items]', { 'data-custom-data': '{"existing":1}' });
+  const s = await startCheckout([a,b,button,table,paddle]);
+  assert.equal(s.beacons.length, 1);
+  const { path, req, body } = s.beacons[0];
+  assert.equal(path, '/shop/gm/e');
+  assert.equal(req.mode, 'same-origin');
+  assert.equal(req.headers['X-GM-Checkout'], '1');
+  assert.equal(body.e[0].u.s, 'social');
+  assert.equal(a.href, 'https://buy.stripe.com/test_abc?offer=two%20months&client_reference_id=' + refs.stripe + '#deal');
+  const q = new URL(b.href).searchParams;
+  assert.equal(q.get('checkout[custom][coupon]'), 'abc');
+  assert.equal(q.get('checkout[custom][meatlytics_id]'), refs.lemonsqueezy);
+  assert.equal(button['client-reference-id'], refs.stripe);
+  assert.equal(table['client-reference-id'], refs.stripe);
+  assert.deepEqual(JSON.parse(paddle['data-custom-data']), { existing: 1, meatlytics_id: refs.paddle });
+  const late = link('https://buy.stripe.com/new');
+  s.observe([{ addedNodes: [late, a, b] }]);
+  assert.equal(late.href, 'https://buy.stripe.com/new?client_reference_id=' + refs.stripe);
+  assert.equal(new URL(a.href).searchParams.getAll('client_reference_id').length, 1);
+  s.advance(2000);
+  assert.equal(s.flush().some(e => e.t === 'pageview'), false);
+});
+
+test('automatic links preserve merchant IDs and skip unrelated hosts, malformed fields and existing sessions', async () => {
+  const addresses = [
+    'https://buy.stripe.com/x?client_reference_id=merchant',
+    'https://checkout.stripe.com/c/pay/cs_existing',
+    'http://buy.stripe.com/x',
+    'https://buy.stripe.com.example.org/x',
+    'https://buy.stripe.com@evil.example/x',
+    'https://shop.lemonsqueezy.com/checkout/buy/x?checkout%5Bcustom%5D%5Bmeatlytics_id%5D=own',
+    'https://shop.lemonsqueezy.com/checkout/pay/123',
+    'https://shop.lemonsqueezy.com.example.org/checkout/buy/x',
+    'javascript:void(0)',
+  ];
+  const nodes = addresses.map(href => element('a[href]', { href }));
+  nodes.push(element('stripe-buy-button', { 'client-reference-id': 'merchant' }));
+  for (const attrs of [{ 'data-transaction-id': 'txn_123' }, { 'data-custom-data': 'bad' },
+    { 'data-custom-data': '[]' }, { 'data-custom-data': '{"meatlytics_id":"existing"}' }]) {
+    nodes.push(element('.paddle_button[data-items]', attrs));
+  }
+  const before = JSON.stringify(nodes);
+  await startCheckout(nodes);
+  assert.equal(JSON.stringify(nodes), before);
+});
+
+test('connected tracker leaves excluded browsers and unconnected providers alone', async () => {
+  const a = element('a[href]', { href: 'https://buy.stripe.com/test' });
+  for (const options of [{ search: '?gm-ignore=1' }, { respectDnt: 'true', doNotTrack: '1' }]) {
+    const s = await startCheckout([a], options);
+    assert.equal(s.beacons.length, 0);
+    assert.equal(s.observe, undefined);
+  }
+  await startCheckout([a], {}, null);
+  await startCheckout([a], {}, { paddle: refs.paddle });
+  assert.equal(a.href, 'https://buy.stripe.com/test');
+});
+
+test('late SDKs preserve arguments, return values, this, errors and merchant metadata', async () => {
+  const s = await startCheckout([]);
+  const api = s.win.Paddle = { Checkout: {
+    open(options, extra) {
+      assert.equal(this, api.Checkout);
+      if (extra === 'throw') throw Error('provider error');
+      return { options, extra, length: arguments.length };
+    },
+  } };
+  const lemon = s.win.LemonSqueezy = { Url: { Open(url) { return url; } } };
+  s.fire('document', 'load', { target: { tagName: 'SCRIPT' } });
+  const wrapped = api.Checkout.open;
+  s.fire('document', 'click', { target: plainTarget });
+  assert.equal(api.Checkout.open, wrapped);
+  const opts = Object.freeze({ items: [{}], customData: Object.freeze({ code: 123 }) });
+  const result = api.Checkout.open(opts, 'extra');
+  assert.equal(result.options.customData.meatlytics_id, refs.paddle);
+  assert.equal(result.options.customData.code, 123);
+  assert.equal(result.extra, 'extra');
+  assert.equal(api.Checkout.open().length, 0);
+  assert.throws(() => api.Checkout.open(opts, 'throw'), /provider error/);
+  for (const options of [{ ...opts, transactionId: 'txn_old' }, { ...opts, customData: { meatlytics_id: 'merchant' } }])
+    assert.equal(api.Checkout.open(options).options, options);
+  const url = lemon.Url.Open('https://store.lemonsqueezy.com/checkout/buy/overlay');
+  assert.equal(new URL(url).searchParams.get('checkout[custom][meatlytics_id]'), refs.lemonsqueezy);
 });

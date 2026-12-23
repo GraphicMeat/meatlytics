@@ -43,6 +43,8 @@ try{if(SC&&SC.src)BASE=new URL(SC.src,L.href).pathname.replace(/\/gm\.js$/,"")}c
 var EP=BASE+"/gm/e";
 var CAP=50;
 var q=[];
+// The connected build supplies the checkout handler in this scope.
+var linkPayments;
 
 function add(ev){
   try{
@@ -51,12 +53,23 @@ function add(ev){
   }catch(e){}
 }
 
-function send(){
+function send(link){
   try{
     if(!q.length) return;
     /* g:undefined is dropped by JSON.stringify, so untagged pages send no g */
     var body=JSON.stringify({s:SITE,v:1,e:q,g:TAG||undefined});
     q=[];
+    if(link && typeof fetch==="function"){
+      try{
+        fetch(EP,{method:"POST",mode:"same-origin",body:body,keepalive:true,
+          headers:{"Content-Type":"application/json","X-GM-Checkout":"1"}})
+          .then(function(res){
+            var refs=res.headers.get("X-GM-Checkout");
+            if(refs) link(JSON.parse(refs));
+          })["catch"](function(){});
+        return;
+      }catch(e){}
+    }
     var sent=false;
     if(N.sendBeacon){
       try{sent=N.sendBeacon(EP,new Blob([body],{type:"application/json"}))}catch(e){}
@@ -222,5 +235,7 @@ try{
 }catch(e){}
 
 pageview();
+/* Send the landing page before a quick checkout starts. */
+if(linkPayments||SC&&SC.dataset.attribution!==undefined) send(linkPayments);
 setInterval(send,15000);
 })();

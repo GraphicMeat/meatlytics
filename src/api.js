@@ -1,6 +1,9 @@
 'use strict';
 const Q = require('./queries');
 const hub = require('./hub');
+const { currencies } = require('./revenue');
+const { acquisition } = require('./acquisition');
+const { retention } = require('./retention');
 
 // Parse ?steps=path:/a,event:signup,path:/b into [{type,value}].
 function parseSteps(raw) {
@@ -58,6 +61,17 @@ function handle(req, res, url, ctx) {
       return json(res, Q.overview(db, { ...base, exclude, purchaseList, compare: sp.get('compare') === 'prev' })), true;
     case '/gm/api/pages':
       return json(res, Q.pages(db, base)), true;
+    case '/gm/api/payments':
+      return json(res, ctx.payments.status()), true;
+    case '/gm/api/retention':
+      return json(res, retention(db, base)), true;
+    case '/gm/api/acquisition': {
+      const currency = (sp.get('currency') || '').toUpperCase();
+      if (!currencies.has(currency)) return json(res, { error: 'Invalid currency' }, 400), true;
+      return json(res, acquisition(db, { ...base, ...Q.range(base), currency })), true;
+    }
+    case '/gm/api/revenue':
+      return json(res, Q.revenue(db, base)), true;
     case '/gm/api/sources':
       return json(res, Q.sources(db, base)), true;
     case '/gm/api/flows':

@@ -2,6 +2,7 @@ node_modules/
 *.db
 *.db-wal
 *.db-shm
+*.payments.key
 dist/
 
 # planning/orchestration docs — never commit (see skill: no-planning-docs-in-git)

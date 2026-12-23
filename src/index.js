@@ -8,6 +8,9 @@ const { createAuth } = require('./auth');
 const webauthn = require('./webauthn');
 const api = require('./api');
 const { normalizeExcludes, purchasePaths, goalEvents } = require('./queries');
+const { createLedger } = require('./revenue');
+const { createPayments, configure } = require('./payments');
+const { createReports } = require('./reports');
 const { createGithub } = require('./github');
 
 const PLACEHOLDER_JS = '/* meatlytics: tracker not built yet (run `npm run build`) */\n';
@@ -103,15 +106,23 @@ module.exports = function analytics(opts) {
   if (opts.previewPath && !/^\/[A-Za-z0-9/._~-]*$/.test(opts.previewPath)) {
     throw new Error('meatlytics: opts.previewPath must start with "/" and contain only URL path characters');
   }
+  const providers = configure(opts.payments);
+  if (opts.attributionModel !== undefined && !['first', 'lastNonDirect'].includes(opts.attributionModel))
+    throw new TypeError('attributionModel must be first or lastNonDirect');
+  if (opts.returningVisitor !== undefined && typeof opts.returningVisitor !== 'function')
+    throw new TypeError('returningVisitor must be a function');
   const github = createGithub(opts); // throws on a bad opts.github before the DB is touched
   const store = openStore(opts.dbPath);
   const auth = createAuth(store, opts);
   const collector = createCollector(store, opts, auth.isOwner);
+  const ledger = createLedger(store.db, opts.siteId);
+  const payments = createPayments(store, opts.siteId, providers, collector.captureAttribution, ledger);
+  const reports = createReports(store, opts);
   const distGm = path.join(__dirname, '..', 'dist', 'gm.js');
+  const distPayments = path.join(__dirname, '..', 'dist', 'gm-payments.js');
   const distDash = path.join(__dirname, '..', 'dist', 'dashboard.html');
   const srcDash = path.join(__dirname, 'dashboard', 'index.html');
   const overlayJs = path.join(__dirname, 'tracker', 'gm-overlay.js');
-  const worldSvg = path.join(__dirname, 'dashboard', 'world.svg');
 
   function readBody(req, cb) {
     let size = 0;
@@ -176,36 +187,44 @@ module.exports = function analytics(opts) {
     const p = (req.url || '').split('?')[0];
     const m = req.method;
 
-    if (m === 'POST' && p === '/gm/e') return collector.middleware(req, res);
+    if (m === 'POST' && p.startsWith('/gm/webhooks/')) {
+      return payments.webhook(req, res, p.slice('/gm/webhooks/'.length));
+    }
+    if (m === 'POST' && p === '/gm/e') {
+      const checkout = req.headers['x-gm-checkout'] === '1' &&
+        req.headers.origin === originOf(req) &&
+        (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site'] === 'same-origin');
+      if (checkout) res.setHeader('Cache-Control', 'no-store');
+      return collector.middleware(req, res, checkout ? payments.references : undefined);
+    }
 
     if (m === 'GET' && p === '/gm.js') {
-      let body = PLACEHOLDER_JS;
-      try {
-        if (fs.existsSync(distGm)) body = fs.readFileSync(distGm);
-      } catch {
-        /* fall back to placeholder */
+      // The URL stays the same when the owner connects or disconnects.
+      const file = payments.enabled() && fs.existsSync(distPayments) ? distPayments : distGm;
+      res.setHeader('Cache-Control', 'public, no-cache');
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (stat) {
+        const tag = 'W/"' + path.basename(file) + '-' + stat.size + '-' + stat.mtimeMs + '"';
+        res.setHeader('ETag', tag);
+        if (req.headers['if-none-match'] === tag) return res.writeHead(304).end();
       }
-      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.statusCode = 200;
-      return res.end(body);
+      return serveFile(res, file, 'application/javascript; charset=utf-8', PLACEHOLDER_JS);
     }
 
     if (m === 'GET' && p === '/gm-overlay.js') {
       return serveFile(res, overlayJs, 'application/javascript; charset=utf-8', '');
     }
 
-    // Vendored world map SVG (public, long-cache); another process supplies the
-    // file, so 404 rather than fall back if it hasn't landed yet.
-    if (m === 'GET' && p === '/gm/world.svg') {
-      if (!fs.existsSync(worldSvg)) {
+    if (m === 'GET' && (p === '/gm/world.svg' || p === '/gm/payment-logos.svg')) {
+      const svg = path.join(__dirname, 'dashboard', path.basename(p));
+      if (!fs.existsSync(svg)) {
         res.statusCode = 404;
         return res.end();
       }
       res.setHeader('Content-Type', 'image/svg+xml');
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.statusCode = 200;
-      return res.end(fs.readFileSync(worldSvg));
+      return res.end(fs.readFileSync(svg));
     }
 
     if (m === 'GET' && p === '/_analytics/login') {
@@ -348,6 +367,28 @@ module.exports = function analytics(opts) {
       });
     }
 
+    if (p === '/_analytics/api/payments') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!auth.isSession(req)) return unauthorized(res);
+      if (m === 'GET') return sendJson(res, payments.dashboard());
+      if (m !== 'POST') return sendJson(res, { error: 'method' }, 405);
+      const origin = req.headers.origin;
+      const site = req.headers['sec-fetch-site'];
+      if ((origin && origin !== originOf(req)) || (site && site !== 'same-origin'))
+        return sendJson(res, { error: 'origin' }, 403);
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+        return sendJson(res, { error: 'json-required' }, 415);
+      return readBody(req, body => {
+        try {
+          const status = payments.change(body);
+          if (status !== 200) return sendJson(res, { error: status === 409 ? 'conflict' : 'invalid' }, status);
+          return sendJson(res, payments.dashboard());
+        } catch {
+          return sendJson(res, { error: 'storage-unavailable' }, 503);
+        }
+      });
+    }
+
     if (m === 'GET' && p === '/_analytics/api/key') {
       if (!auth.isSession(req)) return unauthorized(res);
       return sendJson(res, { apiKey: auth.apiKey, overridden: auth.apiKeyOverridden });
@@ -441,7 +482,7 @@ module.exports = function analytics(opts) {
         res.setHeader('Content-Type', 'application/json');
         return res.end('{"error":"unauthorized"}');
       }
-      return api.handle(req, res, url, { store, siteId: opts.siteId, auth, peers: opts.peers, github });
+      return api.handle(req, res, url, { store, siteId: opts.siteId, auth, peers: opts.peers, github, payments });
     }
 
     if (next) return next();
@@ -453,9 +494,15 @@ module.exports = function analytics(opts) {
   mw.collector = collector;
   // Server-side conversion hook: analytics.track(req, { name: 'meatpad' })
   mw.track = (req, ev) => collector.track(req, ev);
+  mw.captureAttribution = collector.captureAttribution;
+  mw.recordSale = sale => ledger.sale(sale);
+  mw.recordRefund = refund => ledger.adjustment({ ...refund, type: 'refund' });
+  mw.checkout = payments.checkout;
+  mw.reports = reports;
   mw.auth = auth;
   mw.github = github;
   mw.stop = () => {
+    reports.stop();
     collector.stop();
     clearInterval(nightly);
     for (const t of ghTimers) clearTimeout(t);

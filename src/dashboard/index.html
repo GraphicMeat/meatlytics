@@ -1,41 +1,79 @@
+<!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>meatlytics</title>
 <style>
-:root{--bg:#0d0d0f;--panel:#16161a;--panel2:#1d1d22;--line:#2a2a30;--fg:#e8e8ea;--mut:#8b8b93;--acc:#e8451f;--ok:#3ecf8e}
+:root{--bg:#0d0d0f;--panel:#16161a;--panel2:#1d1d22;--line:#2a2a30;--fg:#e8e8ea;--mut:#aaaab4;--acc:#ff7855;--ok:#56dfb0;color-scheme:dark;accent-color:var(--acc)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+html{color:var(--fg);background:var(--bg)}
+body{margin:0;font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 a{color:var(--acc)}
 button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--fg);border-radius:7px;padding:6px 11px}
-button:hover{border-color:#3a3a44}
-button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+button:hover{border-color:#666671}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+::selection{background:#86402d;color:white}
+button.on{background:var(--acc);border-color:var(--acc);color:#190d09}
 input,select{font:inherit;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:6px 9px}
-header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.brand{font-weight:700;letter-spacing:.5px}
+header{display:flex;align-items:center;gap:16px;padding:14px max(20px,(100% - 1120px)/2);border-bottom:1px solid var(--line);flex-wrap:wrap;background:var(--panel)}
+.brand{font-size:19px;font-weight:750;letter-spacing:-.03em}
+.brand:before{content:"";display:inline-block;width:4px;height:13px;margin:0 21px 0 2px;background:var(--acc);box-shadow:6px -5px var(--acc),12px -1px var(--acc);transform:skew(-12deg)}
 .brand b{color:var(--acc)}
 nav{display:flex;gap:4px;max-width:100%;overflow-x:auto;scrollbar-width:none}
 nav button{background:transparent;border:0;color:var(--mut);padding:6px 10px;flex:none}
-nav button.on{color:var(--fg);background:var(--panel);border:0}
+nav button:hover{color:var(--fg)}
+nav button.on{color:var(--acc);background:#34231f}
+nav button:focus-visible{outline-offset:-2px}
+@media(max-width:1120px){nav{order:5;width:100%}header{gap:10px}}
+#live{color:var(--ok);font-size:13px}
+#range{margin-bottom:20px}
+#range button:not(.on){background:transparent}
+#range input[type=date]{max-width:145px}
+#range select{margin-left:auto;max-width:180px}
+#report{font-size:26px;letter-spacing:-.03em;margin:0 0 16px}
+#gear{font-size:18px;padding:3px 9px}
 .spacer{flex:1}
 .range{display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:100%}
 @media(max-width:600px){header{padding:12px 16px;gap:10px}main{padding:16px}.range input[type=date]{flex:1 1 140px;min-width:0}}
-.range .live{color:var(--ok);font-size:13px;margin-left:4px}
-.range label.cmp{display:flex;align-items:center;gap:5px;color:var(--mut);font-size:13px;cursor:pointer;white-space:nowrap}
+
+.range label.cmp:not(.hidden){display:flex;align-items:center;gap:5px;color:var(--mut);font-size:13px;cursor:pointer;white-space:nowrap}
 .range label.cmp input{padding:0;margin:0}
 .card .d{font-size:12px;margin-top:2px;font-variant-numeric:tabular-nums;color:var(--mut)}
 .card .d.up{color:var(--ok)}.card .d.down{color:var(--acc)}
-main{padding:20px;max-width:1100px;margin:0 auto}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:14px 16px}
-.card .k{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
-.card .v{font-size:26px;font-weight:650;margin-top:4px}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:16px;margin-bottom:16px}
-.panel h3{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--mut)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+main{padding:26px 20px;max-width:1160px;margin:auto;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.card{background:var(--panel);padding:16px 18px;box-shadow:1px 0 var(--line),0 1px var(--line)}
+.card .k{color:var(--mut);font-size:13px;font-weight:500}
+.card .v{font-size:28px;letter-spacing:-.03em;font-weight:620;margin-top:3px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:16px;min-width:0;overflow:auto}
+.panel h3{margin:0 0 12px;font-size:16px;letter-spacing:-.015em;font-weight:600}
+.split{display:grid;grid-template-columns:1.75fr 1fr;gap:16px}
+.legend{float:right;font-size:12px;color:var(--acc);margin-top:4px}
+.legend span{margin-left:10px;color:var(--ok)}
+.goal{display:grid;grid-template-columns:1fr auto auto;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.goal b{color:var(--ok);font-weight:550}
+#goalsLink{color:var(--acc);background:none;border:none;padding:0}
+#goalSummary p{font-size:13px}
+canvas{height:220px}
+.legend:before,.legend span:before{content:"";display:inline-block;width:8px;height:8px;background:currentColor;margin-right:5px}
+.legend span:before{width:12px;height:2px;vertical-align:middle}
+@media(prefers-reduced-motion:reduce){.wmap .wdot{animation:none}}
+@media(max-width:940px){.cards:has(.card:nth-child(4)){grid-template-columns:repeat(3,1fr)}.split{display:block}}
+@media(max-width:600px){
+ main{padding:16px}.panel{padding:14px}.card{padding:12px}.card .v{font-size:23px}
+ nav{flex-wrap:wrap;gap:2px}nav button{padding:7px 6px;font-size:13px}
+ .cards:has(.card:nth-child(4)){grid-template-columns:repeat(2,1fr)}
+ #v-revenue .cards{grid-template-columns:1fr 1fr}
+ #v-revenue .n{white-space:nowrap}#range select{margin:0;max-width:45%}
+ .range button{flex:auto;padding:6px}#range input[type=date]{max-width:none}
+ th,td{padding:6px 4px}#report{font-size:22px}
+}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 @media(max-width:720px){.grid2{grid-template-columns:1fr}}
 table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);font-size:13px}
+th,td{text-align:left;padding:9px 5px;border-bottom:1px solid var(--line);font-size:13px}
 th{color:var(--mut);font-weight:500}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .bar{position:relative}
@@ -46,13 +84,16 @@ canvas{width:100%;display:block}
 .chain .step{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13px}
 .chain .arw{color:var(--mut)}
 .chain .cnt{margin-left:auto;color:var(--mut);font-variant-numeric:tabular-nums}
+#v-revenue th{text-transform:capitalize}#v-revenue .card:first-child .v{color:var(--ok)}
+#v-revenue summary{text-transform:none;letter-spacing:0;color:var(--acc)}
+#v-revenue details .row{margin:10px 0 0}
 .fstep{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .fstep input{flex:1}
 summary{cursor:pointer;color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:.6px}
 .frow{margin:6px 0}
 .frow .meta{display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px}
 .frow .track{background:var(--panel2);border-radius:6px;height:26px;overflow:hidden}
-.frow .fill{background:var(--acc);height:100%;display:flex;align-items:center;padding:0 8px;color:#fff;font-size:12px;white-space:nowrap}
+.frow .fill{background:var(--acc);height:100%;display:flex;align-items:center;padding:0 8px;color:#190d09;font-size:12px;white-space:nowrap}
 .mut{color:var(--mut)}
 .hidden{display:none}
 #login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:10}
@@ -72,6 +113,26 @@ iframe{width:100%;height:600px;border:1px solid var(--line);border-radius:10px;b
 .wmap path{fill:var(--panel2);stroke:var(--line);stroke-width:.4;vector-effect:non-scaling-stroke}
 .wdot{fill:var(--acc);animation:wpulse 1.6s ease-in-out infinite}
 @keyframes wpulse{0%,100%{opacity:.9}50%{opacity:.3}}
+#integrations{color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:14px;width:min(560px,94vw);max-height:92dvh;padding:22px}
+#integrations::backdrop{background:#000b}
+#integrations h2{margin:0;font-size:19px}
+#integrations h3{margin:18px 0 6px;font-size:14px}
+#integrations p,#integrations small{color:var(--mut);font-size:13px}
+#integrations .provider{border-top:1px solid var(--line);padding:16px 0;margin:0;gap:12px;flex-wrap:nowrap}
+.paylogo{width:26px;height:26px;vertical-align:middle;flex:none}
+#integrations .paylogo{width:36px;height:36px}
+#paytitle{display:flex;align-items:center;gap:10px}
+#integrations input{flex:1;min-width:0;width:100%}
+#integrations code{display:block;color:var(--mut);font-size:12px;line-height:1.75;overflow-wrap:anywhere;user-select:all}
+#integrations .error{color:var(--acc)}
+#integrations .ready{color:var(--ok)}
+#integrations .actions .on{font-weight:550}
+#paymsg:not(:empty){margin-top:14px;font-size:13px}
+#paysecret::placeholder{color:var(--mut)}
+#paycopy{white-space:nowrap}
+#integrations .actions{margin:20px 0 0}
+#integrations .row strong{display:block}
+@media(max-width:550px){#integrations{padding:16px}#integrations .provider div{flex:1;font-size:13px}#integrations .provider .spacer{display:none}}
 </style>
 
 <div id="login">
@@ -88,9 +149,16 @@ iframe{width:100%;height:600px;border:1px solid var(--line);border-radius:10px;b
   </div>
 </div>
 
+<dialog id="integrations" aria-labelledby="paytitle">
+  <div class="row"><h2 id="paytitle">Payment integrations</h2><span class="spacer"></span><button id="payclose">Close</button></div>
+  <div id="paybody"></div>
+  <div id="paymsg" role="status"></div>
+</dialog>
+
 <div id="settings" class="hidden">
   <div class="box panel">
     <div class="row"><h3 style="margin:0">Settings</h3><span class="spacer"></span><button type="button" id="closeSettings">✕</button></div>
+    <button id="paysettings">Payment integrations</button>
     <h3>Passkeys</h3>
     <div id="pklist"><p class="mut">Loading…</p></div>
     <button type="button" id="addpk">Add passkey</button>
@@ -130,6 +198,8 @@ iframe{width:100%;height:600px;border:1px solid var(--line);border-radius:10px;b
   <span class="brand">meat<b>lytics</b></span>
   <nav id="nav">
     <button data-v="overview" class="on">Overview</button>
+    <button data-v="revenue">Revenue</button>
+    <button data-v="retention">Retention</button>
     <button data-v="flows">Flows</button>
     <button data-v="funnels">Funnels</button>
     <button data-v="downloads">Downloads</button>
@@ -137,23 +207,27 @@ iframe{width:100%;height:600px;border:1px solid var(--line);border-radius:10px;b
     <button data-v="heatmaps">Heatmaps</button>
     <button data-v="realtime">Realtime</button>
   </nav>
-  <select id="siteSel" class="hidden"></select>
-  <select id="tagSel" title="Tag (data-tag)"><option value="">All tags</option><option value="none">Untagged</option></select>
   <span class="spacer"></span>
+  <span id="live"></span>
+  <button type="button" id="gear" title="Settings" class="%GEARCLASS%">⚙</button>
+</header>
+<main>
+  <h1 id="report"></h1>
   <div class="range" id="range">
+    <select aria-label="Site" id="siteSel" class="hidden"></select>
+
     <button data-p="1">Day</button>
     <button data-p="7" class="on">Week</button>
     <button data-p="30">Month</button>
     <button data-p="90">3M</button>
     <button data-p="365">Year</button>
-    <input type="date" id="from"><input type="date" id="to">
+    <input type="date" id="from" aria-label="Start date"><input type="date" id="to" aria-label="End date">
     <label class="cmp" title="Compare with the previous period of the same length"><input type="checkbox" id="cmp"> vs previous</label>
-    <span class="live" id="live"></span>
+    <select id="tagSel" aria-label="Tag" title="Tag (data-tag)"><option value="">All tags</option><option value="none">Untagged</option></select>
   </div>
-  <button type="button" id="gear" title="Settings" class="%GEARCLASS%">⚙</button>
-</header>
-<main>
   <section id="v-overview"></section>
+  <section id="v-revenue" class="hidden"></section>
+  <section id="v-retention" class="hidden"></section>
   <section id="v-flows" class="hidden"></section>
   <section id="v-funnels" class="hidden"></section>
   <section id="v-downloads" class="hidden"></section>
@@ -168,6 +242,7 @@ var TOKEN = %TOKEN%;
 var PEERS = %PEERS%;
 var BASE = '%BASE%';
 var PREVIEW = '%PREVIEW%'; // same-origin proxy route for the heatmap iframe ('' = frame the path directly)
+// Dashboard application
 var $ = function(s,r){return (r||document).querySelector(s)};
 var $$ = function(s,r){return [].slice.call((r||document).querySelectorAll(s))};
 var state = {view:'overview', site:'local', from:'', to:'', tag:'', compare:false, rtTimer:0};
@@ -181,6 +256,7 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){retur
 function api(path){
   return fetch(BASE+'/gm/api/'+path, {headers: TOKEN?{Authorization:'Bearer '+TOKEN}:{}}).then(function(r){
     if(r.status===401){ showLogin(); throw new Error('unauth'); }
+    if(!r.ok)throw new Error(r.status);
     return r.json();
   });
 }
@@ -193,8 +269,7 @@ var MAP=null; // cached fetch promise -> svg text or null
 function loadMap(){ if(!MAP) MAP=fetch(BASE+'/gm/world.svg').then(function(r){return r.ok?r.text():null}).catch(function(){return null}); return MAP; }
 var RN; try{ RN=new Intl.DisplayNames(['en'],{type:'region'}); }catch(e){}
 function cname(cc){ if(!cc) return 'Unknown'; try{ return (RN&&RN.of(cc))||cc; }catch(e){ return cc; } }
-var SVGNS='http:'+'//www.w3.org/2000/svg'; // split apart so no scannable external-host string appears literally
-function setTitle(el,txt){ var t=el.querySelector('title'); if(!t){ t=document.createElementNS(SVGNS,'title'); el.appendChild(t); } t.textContent=txt; }
+function setTitle(el,txt){ var t=el.querySelector('title'); if(!t){ t=document.createElementNS(el.namespaceURI,'title'); el.appendChild(t); } t.textContent=txt; }
 // data:[{country,n}]. mode 'choropleth' fills paths; 'live' drops pulsing dots at centroids.
 function renderMap(el, data, mode){
   loadMap().then(function(svg){
@@ -210,7 +285,7 @@ function renderMap(el, data, mode){
         setTitle(p, cname(d.country)+': '+d.n);
       } else {
         var b=p.getBBox();
-        var dot=document.createElementNS(SVGNS,'circle');
+        var dot=document.createElementNS(s.namespaceURI,'circle');
         dot.setAttribute('cx',b.x+b.width/2); dot.setAttribute('cy',b.y+b.height/2);
         dot.setAttribute('r',Math.max(2,Math.sqrt(d.n)*2.4).toFixed(1)); dot.setAttribute('class','wdot');
         setTitle(dot, cname(d.country)+': '+d.n); s.appendChild(dot);
@@ -484,8 +559,13 @@ $('#cmp').onchange=function(){
   try{ localStorage.setItem('gm.compare', this.checked?'1':'0'); }catch(e){}
   render();
 };
-$('#from').onchange=function(){ state.from=this.value; render(); };
-$('#to').onchange=function(){ state.to=this.value; render(); };
+$('#from').onchange=$('#to').onchange=function(){
+  var from=$('#from').value,to=$('#to').value;
+  if(!from||!to||from>to){ this.value=state[this.id]; return; }
+  state.from=from;state.to=to;
+  $$('#range button').forEach(function(b){b.classList.remove('on');});
+  render();
+};
 
 $$('#nav button').forEach(function(b){ b.onclick=function(){
   $$('#nav button').forEach(function(x){x.classList.remove('on')}); b.classList.add('on');
@@ -555,49 +635,85 @@ function combineSites(sites, which){
 }
 
 function render(){
+  $('#tagSel').classList.toggle('hidden',state.view==='retention');
+  $('#report').textContent=$('#nav .on').textContent;
+  $$('#nav button').forEach(function(b){b.setAttribute('aria-pressed',String(b.classList.contains('on')));});
+  $('.cmp').classList.toggle('hidden',state.view!=='overview');
+  $('#range').classList.toggle('hidden',state.view==='realtime'||state.view==='heatmaps');
   if(state.view==='overview') renderOverview();
+  else if(state.view==='retention') renderRetention();
+  else if(state.view==='revenue') renderRevenue();
   else if(state.view==='flows') renderFlows();
   else if(state.view==='funnels') renderFunnels();
   else if(state.view==='downloads') renderDownloads();
   else if(state.view==='compare') renderCompare();
   else if(state.view==='heatmaps') renderHeatmaps();
   else if(state.view==='realtime') renderRealtime();
-  api('realtime').then(function(d){ $('#live').textContent='● '+d.active+' now'; }).catch(function(){});
+  if(state.view!=='realtime')api('realtime').then(function(d){ $('#live').textContent='● '+d.active+' now'; }).catch(function(){});
 }
 
 // ---------- Overview ----------
+var overviewRequest=0;
+function trafficChart(){
+  return '<div class="panel"><div class="legend">Pageviews <span>Visitors</span></div><h3>Traffic</h3><canvas id="ts" height="220" aria-label="Daily pageviews and visitors"></canvas></div>';
+}
 function renderOverview(){
-  var el=$('#v-overview');
+  var el=$('#v-overview'), request=++overviewRequest;
+  function failed(){
+    if(request!==overviewRequest)return;
+    el.innerHTML='<div class="panel">Could not load this report. <button id="retry">Try again</button></div>';
+    $('#retry').onclick=renderOverview;
+  }
   if(state.site && state.site!=='local'){
     api('hub/overview?'+cqs()).then(function(d){
+      if(request!==overviewRequest)return;
       var o=combineSites(d.sites, state.site);
       el.innerHTML=
         prevNote(o.previous)+cards(o,o.previous)+
-        '<div class="panel"><h3>Traffic</h3><canvas id="ts" height="220"></canvas></div>'+
+        trafficChart()+
         '<div class="panel"><h3>Visitors</h3><canvas id="vs" height="220"></canvas></div>'+
         (o.offline.length?'<p class="mut">Offline: '+o.offline.map(esc).join(', ')+'</p>':'');
       drawTS(o.timeseries,o.previous,'ts','pageviews',true); drawTS(o.timeseries,o.previous,'vs','visitors');
-    });
+    }).catch(failed);
     return;
   }
   Promise.all([api('overview?'+cqs()), api('pages?'+qs()), api('sources?'+qs()), api('countries?'+qs()).catch(function(){return []}), api('platforms?'+qs()).catch(function(){return null})]).then(function(res){
+    if(request!==overviewRequest)return;
     var o=res[0], pg=res[1], sr=res[2], co=res[3]||[], pl=res[4];
     var f=o.filtered;
     el.innerHTML=
       (f?'<p class="mut" style="margin:0 0 6px">All traffic</p>':'')+
       prevNote(o.previous)+cards(o,o.previous)+
       (f?'<p class="mut" style="margin:0 0 6px">Excluding '+o.excluded.map(esc).join(', ')+'</p>'+cards(f,o.previous&&o.previous.filtered):'')+
-      '<div class="panel"><h3>Traffic</h3><canvas id="ts" height="220"></canvas></div>'+
-      '<div class="panel"><h3>Visitors</h3><canvas id="vs" height="220"></canvas></div>'+
-      '<div class="panel"><h3>Countries</h3><div class="grid2"><div id="cmap"></div><div>'+countriesTable(co,!!f)+'</div></div></div>'+
+      (!o.pageviews?'<div class="panel"><h3>No visits in this selection</h3>Try a wider date range or clear the tag filter. For a new site, check that <code>'+esc(BASE+'/gm.js')+'</code> loads on the page, then visit it in a separate browser and refresh.</div>':'')+
+      '<div class="split">'+trafficChart()+
+      '<div class="panel"><h3>Goal conversions</h3><div id="goalSummary" aria-live="polite">Loading…</div><button id="goalsLink">Explore funnels →</button></div></div>'+
       '<div class="grid2">'+
         '<div class="panel"><h3>Top pages</h3>'+pagesTable(pg)+'</div>'+
         '<div class="panel"><h3>Sources</h3>'+sourcesBlock(sr)+'</div>'+
       '</div>'+
+      '<div class="panel"><h3>Visitors</h3><canvas id="vs" height="220"></canvas></div>'+
+      '<div class="panel"><h3>Countries</h3><div class="grid2"><div id="cmap"></div><div>'+countriesTable(co,!!f)+'</div></div></div>'+
       '<div class="panel"><h3>Platforms</h3><div class="grid2">'+platformsBlock(pl)+'</div></div>';
     drawTS(o.timeseries,o.previous,'ts','pageviews',true); drawTS(o.timeseries,o.previous,'vs','visitors');
     renderMap($('#cmap'), co.filter(function(r){return r.country}).map(function(r){return {country:r.country,n:r.visitors}}), 'choropleth');
+    $('#goalsLink').onclick=function(){ $('#nav [data-v=funnels]').click(); window.scrollTo(0,0); };
+    var slot=$('#goalSummary');
+    api('autofunnels?'+qs()).then(function(goals){slot.innerHTML=goalSummary(goals);})
+      .catch(function(){slot.textContent='Goals unavailable. Refresh to retry.';});
+  }).catch(failed);
+}
+function goalSummary(goals){
+  if(!goals.length)return '<p class="mut">Automatic funnels appear after three sessions reach the same purchase, download or event. You can also build a custom funnel now.</p>';
+  // Ignore the synthetic All sessions row. Counts below it follow the ordered path.
+  var g=goals[0], loss=0, step;
+  g.steps.forEach(function(r,i){
+    var next=g.steps[i+1];
+    if(i>0 && next && r.entered-next.entered>loss){loss=r.entered-next.entered;step=[r.step,next.step];}
   });
+  return '<div class="mut">Share of '+num(g.sessions)+' sessions</div>'+
+    goals.slice(0,3).map(function(x){return '<div class="goal"><span>'+esc(x.label)+'</span>'+num(x.converted)+'<b>'+pct(x.rate)+'</b></div>';}).join('')+
+    (loss?'<p>'+esc(g.label)+' path · '+num(loss)+' sessions reached '+esc(step[0])+' without continuing to '+esc(step[1])+'.</p>':'<p class="mut">A session can reach multiple goals.</p>');
 }
 function card(k,v,d){ return '<div class="card"><div class="k">'+k+'</div><div class="v">'+v+'</div>'+(d||'')+'</div>'; }
 // Change vs the previous period under a card. mode: 'rel' relative %, 'pt' points (higher is better), 'ptinv' points (lower is better).
@@ -617,11 +733,11 @@ function delta(o,prev,key,mode,fmt){
     ' <span class="mut">was '+fmt(b)+'</span></div>';
 }
 function cards(o,prev){
-  return '<div class="cards">'+card('Visitors',o.visitors,delta(o,prev,'visitors','rel',num))+card('Pageviews',o.pageviews,delta(o,prev,'pageviews','rel',num))+
+  return '<div class="cards">'+card('Visitors',num(o.visitors),delta(o,prev,'visitors','rel',num))+card('Pageviews',num(o.pageviews),delta(o,prev,'pageviews','rel',num))+
     card('Avg time',fmtDur(o.avgDuration),delta(o,prev,'avgDuration','rel',fmtDur))+card('Bounce rate',pct(o.bounceRate),delta(o,prev,'bounceRate','ptinv',pct))+
     card('Engaged',pctOrDash(o.engagementRate),delta(o,prev,'engagementRate','pt',pct))+
-    (o.purchases||(prev&&prev.purchases)?card('Purchases',o.purchases||0,delta(o,prev,'purchases','rel',num)+
-      '<div class="d">'+pct(o.visitors?(o.purchases||0)/o.visitors:0)+' of visitors</div>'):'')+'</div>';
+    (o.purchases||(prev&&prev.purchases)?card('Success visitors',num(o.purchases||0),delta(o,prev,'purchases','rel',num)+
+      '<div class="d">'+(o.visitors?100*(o.purchases||0)/o.visitors:0).toFixed(1)+' per 100 visitors</div>'):'')+'</div>';
 }
 // What the deltas compare against; raw events are kept 90 days, so a previous period older than that has no data.
 function prevNote(prev){
@@ -636,7 +752,7 @@ function pagesTable(rows){
   return '<table><tr><th>Path</th><th class="n">Views</th><th class="n">Visitors</th><th class="n">Avg</th></tr>'+
     rows.slice(0,12).map(function(r){
       return '<tr><td class="bar"><span class="fill" style="width:'+(r.pageviews/max*100)+'%"></span><span>'+esc(r.path)+'</span></td>'+
-        '<td class="n">'+r.pageviews+'</td><td class="n">'+r.visitors+'</td><td class="n">'+fmtDur(r.avgDuration)+'</td></tr>';
+        '<td class="n">'+num(r.pageviews)+'</td><td class="n">'+num(r.visitors)+'</td><td class="n">'+fmtDur(r.avgDuration)+'</td></tr>';
     }).join('')+'</table>';
 }
 function sourcesBlock(s){
@@ -674,7 +790,7 @@ function drawTS(data,prev,id,key,line){
   g.clearRect(0,0,W,H);
   var days=dayList(state.from,state.to);
   if(!days.length) days=data.map(function(d){return d.date});
-  if(!data.length && !(prev&&prev.timeseries.length)){ g.fillStyle='#8b8b93'; g.fillText('No data',10,20); return; }
+  if(!data.length && !(prev&&prev.timeseries.length)){ g.fillStyle='#aaaab4'; g.fillText('No data',10,20); return; }
   var cur={}; data.forEach(function(d){ cur[d.date]=d; });
   var pdays=prev?dayList(prev.from,prev.to):[], pm={}; if(prev) prev.timeseries.forEach(function(d){ pm[d.date]=d; });
   var pad=28, cw=W-pad*2, ch=H-pad*2;
@@ -682,7 +798,7 @@ function drawTS(data,prev,id,key,line){
   if(prev) prev.timeseries.forEach(function(d){ max=Math.max(max,d[key]); });
   g.strokeStyle='#2a2a30'; g.lineWidth=1;
   for(var i=0;i<=4;i++){ var y=pad+ch*i/4; g.beginPath();g.moveTo(pad,y);g.lineTo(W-pad,y);g.stroke();
-    g.fillStyle='#8b8b93';g.font='11px system-ui';g.fillText(Math.round(max*(1-i/4)),4,y+3); }
+    g.fillStyle='#aaaab4';g.font='11px system-ui';g.fillText(Math.round(max*(1-i/4)),4,y+3); }
   var n=days.length, bw=cw/n;
   if(prev){
     g.strokeStyle='rgba(139,139,147,.7)'; g.lineWidth=1;
@@ -704,19 +820,262 @@ function drawTS(data,prev,id,key,line){
   days.forEach(function(dt,i){
     var d=cur[dt]; if(!d) return;
     var h=d[key]/max*ch, x=pad+i*bw+bw*0.2, w=bw*0.6, y=pad+ch-h;
-    g.fillStyle=line?'rgba(232,69,31,.5)':'rgba(62,207,142,.5)'; g.fillRect(x,y,w,h);
+    g.fillStyle=line?'rgba(255,120,85,.78)':'rgba(62,207,142,.5)'; g.fillRect(x,y,w,h);
   });
   if(line){
-    g.strokeStyle='#3ecf8e'; g.lineWidth=2; g.beginPath();
+    g.strokeStyle='#56dfb0'; g.lineWidth=2.5; g.beginPath();
     days.forEach(function(dt,i){
       var x=pad+i*bw+bw/2, y=pad+ch-((cur[dt]?cur[dt].visitors:0)/max*ch);
       i?g.lineTo(x,y):g.moveTo(x,y);
     });
     g.stroke();
   }
-  g.fillStyle='#8b8b93';g.font='10px system-ui';
-  if(n>1){ g.fillText(days[0].slice(5),pad,H-8); g.fillText(days[n-1].slice(5),W-pad-24,H-8); }
+  g.fillStyle='#aaaab4';g.font='10px system-ui';
+  g.textAlign='center';
+  days.forEach(function(day,i){
+    if(i%Math.ceil(52/bw))return;
+    g.fillText(day.slice(5),pad+(i+.5)*bw,H-8);
+  });
+  c.onpointermove=function(e){
+    var day=days[Math.floor((e.offsetX-pad)/bw)], d=cur[day]||{};
+    c.title=day?day+' · '+(d.visitors||0)+' visitors · '+(d.pageviews||0)+' views':'';
+  };
   if(prev){ g.textAlign='right'; g.fillText((line?'dashed':'outline')+' = previous period',W-pad,12); g.textAlign='left'; }
+}
+
+function renderRetention(){
+  var el=$('#v-retention'), q=qs();
+  el.textContent='Loading…';
+  api('retention?'+q).then(function(rows){
+    if(q!==qs())return;
+    el.innerHTML='<div class="panel"><h3>Weekly retention</h3>'+
+      (rows.length?'<p class="mut">First observed visits by Monday UTC. Choose a month or longer to see completed return weeks.</p>'+
+      '<table><tr><th>Week of</th><th class="n">New</th>'+[1,2,3,4].map(function(i){return '<th class="n">W'+i+'</th>';}).join('')+'</tr>'+
+      rows.map(function(r){
+        return '<tr><td>'+esc(r.week)+'</td><td class="n">'+num(r.visitors)+'</td>'+r.returns.map(function(n){
+          var rate=n/r.visitors;
+          return n==null?'<td class="n mut">–</td>':'<td class="n" title="'+n+' returned" style="background:rgba(62,207,142,'+rate*.4+')">'+Math.round(rate*100)+'%</td>';
+        }).join('')+'</tr>';
+      }).join('')+'</table>':'No linked visits. Configure <code>returningVisitor</code> for visitors who opt in, or widen the date range.')+'</div>';
+  }).catch(function(){el.textContent='Could not load retention. Try refreshing.';});
+}
+function money(n,currency){
+  var fmt=new Intl.NumberFormat(undefined,{style:'currency',currency:currency,minimumFractionDigits:currency==='HUF'?2:undefined});
+  return fmt.format(n/Math.pow(10,fmt.resolvedOptions().maximumFractionDigits));
+}
+const paymentGuide={
+  stripe:{
+    name:'Stripe',prefix:'whsec_',
+    supports:'Payment Links, buy buttons and pricing tables',
+    setup:'Open Stripe Workbench → Webhooks. Create a destination for your account, choose Snapshot and select Webhook endpoint.',
+    events:'checkout.session.completed checkout.session.async_payment_succeeded payment_intent.succeeded invoice.paid invoice_payment.paid refund.created refund.updated charge.dispute.closed',
+    key:'Reveal the endpoint signing secret after saving the destination.',
+    test:'Complete a sandbox checkout in Stripe.'
+  },
+  paddle:{
+    name:'Paddle',prefix:'pdl_ntfset_',
+    supports:'Paddle.js buttons and item checkouts',
+    setup:'In Paddle Billing, open Events → Notifications → New destination. Choose URL and use platform events for live payments.',
+    events:'transaction.completed adjustment.created adjustment.updated',
+    key:'Copy the destination secret key when you save it. Use a separate simulation destination for tests.',
+    test:'Run a transaction.completed simulation in Paddle.'
+  },
+  lemonsqueezy:{
+    name:'Lemon Squeezy',prefix:'6–40 characters',
+    supports:'Store checkout links and Lemon.js overlays',
+    setup:'In Lemon Squeezy, open Settings → Webhooks and add a webhook. Use the same signing secret in both places.',
+    events:'order_created order_refunded subscription_created subscription_payment_success subscription_payment_refunded',
+    key:'Choose a unique random signing secret. Lemon Squeezy ends processing on March 31, 2027.',
+    test:'Simulate an order on a test order in Lemon Squeezy.'
+  }
+};
+function payLogo(id){
+  const name=paymentGuide[id].name;
+  return '<svg class="paylogo" role="img" aria-label="'+name+'"><title>'+name+'</title><use href="'+BASE+'/gm/payment-logos.svg#'+id+'"/></svg>';
+}
+const dialog=$('#integrations'), payBody=$('#paybody'), payMsg=$('#paymsg');
+const payPath='/_analytics/api/payments';
+let paymentRequest=0;
+function message(text,error=false){
+  payMsg.className=error?'error':'ready';
+  payMsg.textContent=text;
+}
+function payHeading(title,id){
+  $('#paytitle').innerHTML=(id?payLogo(id):'')+esc(title);
+  dialog.scrollTop=0;
+  message('');
+}
+$('#payclose').onclick=()=>dialog.close();
+dialog.onclose=()=>{
+  paymentRequest++;
+  if(state.view==='revenue')renderRevenue();
+  payBody.replaceChildren();
+  message('');
+};
+$('#paysettings').onclick=openPayments;
+
+async function openPayments(){
+  const req=++paymentRequest;
+  payHeading('Payment integrations');
+  payBody.textContent='Checking connections…';
+  if(!dialog.open)dialog.showModal();
+  try{
+    const result=BASE?null:await call('GET',payPath);
+    if(req!==paymentRequest)return;
+    if(result?.ok && result.body?.providers)return paymentList(result.body.providers);
+    if(result && result.status!==401 && result.status!==404)throw Error();
+    // Mounted dashboards and the read-only sample have no management session.
+    const rows=await api('payments');
+    if(req===paymentRequest)paymentList(Object.keys(paymentGuide).map(provider=>({
+      provider,source:'readonly',...rows.find(r=>r.provider===provider)
+    })),true);
+  }catch{
+    if(req!==paymentRequest)return;
+    payBody.innerHTML='<button id="payretry">Try again</button>';
+    $('#payretry').onclick=openPayments;
+    message('Could not load connections. Check your dashboard session.',true);
+  }
+}
+function paymentList(rows,readOnly=false){
+  payHeading('Payment integrations');
+  payBody.innerHTML='<p>'+(readOnly?'Read-only preview. Sign in to your site’s dashboard to save connections.':
+    'Connect a webhook to record sales. Your tracker automatically links traffic sources and campaigns for the checkouts below.')+'</p>'+
+    rows.map((r,i)=>{
+      const locked=r.source==='server', bad=r.source==='unavailable', saved=r.source==='dashboard';
+      const mode=r.testMode?'Test':'Live';
+      const status=bad?'Key unavailable · Restore the server key file':locked?mode+' · Managed by server':saved||r.lastReceived?mode:'Not connected';
+      const last=r.lastReceived?'Signed event '+new Date(r.lastReceived).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):saved||locked?'Waiting for a signed event':'';
+      const guide=paymentGuide[r.provider], action=readOnly||locked?'View setup':saved?'Manage':'Connect';
+      return '<div class="row provider">'+payLogo(r.provider)+'<div><strong>'+guide.supports+'</strong><small>'+status+'</small>'+
+        (last?'<br><small class="'+(r.lastReceived?'ready':'')+'">'+esc(last)+'</small>':'')+
+        '</div><span class="spacer"></span><button data-provider="'+i+'" aria-label="'+action+' '+guide.name+'" '+(bad?'disabled':'')+'>'+action+'</button></div>';
+    }).join('')+'<small>Server-created checkouts need a reference at creation. Unmatched sales appear under Unattributed.</small><div class="row actions"><button id="payrefresh">Refresh status</button></div>';
+  for(const b of $$('[data-provider]',payBody))b.onclick=()=>paymentEditor(rows[b.dataset.provider]);
+  $('#payrefresh').onclick=openPayments;
+}
+function paymentEditor(r){
+  const id=r.provider, guide=paymentGuide[id], saved=r.source==='dashboard';
+  const canEdit=(saved||r.source==='none')&&window.isSecureContext;
+  payHeading('Webhook setup',id);
+  const url=location.origin+BASE+'/gm/webhooks/'+id;
+  payBody.innerHTML='<p>'+guide.setup+'</p>'+
+    '<h3>Webhook URL</h3><div class="row"><input aria-label="Webhook URL" id="payurl" readonly value="'+esc(url)+'"><button id="paycopy">Copy URL</button></div>'+
+    (location.protocol!=='https:'?'<p>Use your public HTTPS address for provider deliveries.</p>':'')+
+    '<h3>Events to subscribe to</h3><code>'+guide.events.split(' ').join('<br>')+'</code>'+
+    '<h3>Signing secret</h3><p>'+guide.key+'</p>'+
+    (id==='lemonsqueezy'&&canEdit?'<div class="row"><button id="generateLS">Generate and copy secret</button></div>':'')+
+    (canEdit?'<form id="payform" autocomplete="off"><div class="row"><input aria-label="Signing secret" type="password" id="paysecret" placeholder="'+(saved?'New secret · ':'')+guide.prefix+'" required maxlength="256" autocomplete="new-password" spellcheck="false">'+
+      '<select aria-label="Payment mode" id="paymode"><option value="live">Live</option><option value="test">Test</option></select></div><p id="payhint"></p></form>':
+      '<p>'+(r.source==='server'?'This connection is managed on the server.':r.source==='readonly'?'This dashboard is read-only.':'Open the dashboard over HTTPS to edit connections.')+'</p>')+
+    '<div class="row actions"><button id="payback">Back</button>'+
+    (saved&&canEdit?'<button id="payremove" class="error">Disconnect</button>':'')+
+    '<span class="spacer"></span>'+(canEdit?'<button class="on" form="payform">'+(saved?'Replace secret':'Save connection')+'</button>':'')+'</div>';
+  $('#payback').onclick=openPayments;
+  $('#paycopy').onclick=async()=>{
+    const field=$('#payurl'),button=$('#paycopy');
+    field.select();
+    try{await navigator.clipboard.writeText(url);button.textContent='Copied';}
+    catch{button.textContent='Select and copy';}
+  };
+  if(!canEdit)return;
+  const mode=$('#paymode'), input=$('#paysecret');
+  if($('#generateLS'))$('#generateLS').onclick=async()=>{
+    const secret=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+    try{
+      await navigator.clipboard.writeText(secret);
+      if(input.isConnected){
+        input.value=secret;
+        message('Copied. Paste this secret in Lemon Squeezy before saving both connections.');
+      }
+    }catch{message('Clipboard unavailable. Use a password manager to create a secret.',true);}
+  };
+  mode.value=r.testMode?'test':'live';
+  mode.onchange=()=>$('#payhint').textContent=mode.value==='test'?
+    guide.test+' Test events verify delivery without recording sales.':
+    'Signed live payments will appear in Revenue. Use a webhook signing secret, never an API key.';
+  mode.onchange();
+  if(saved)$('#payremove').onclick=()=>{
+    if(confirm('Disconnect '+guide.name+'? New payments will stop syncing. Past revenue stays. Remove the webhook in '+guide.name+' too.'))save('disconnect');
+  };
+  $('#payform').onsubmit=e=>{e.preventDefault();save('save');};
+  async function save(action){
+    const req=++paymentRequest;
+    const body={action,provider:id,revision:r.revision},remove=action==='disconnect';
+    if(!remove)Object.assign(body,{webhookSecret:input.value,testMode:mode.value==='test'});
+    if(saved&&!remove&&!confirm('Replace the signing secret for '+guide.name+'? The old secret will stop working immediately.'))return;
+    input.value='';
+    const controls=$$('button,input,select',payBody);
+    controls.forEach(x=>x.disabled=true);
+    message('Saving…');
+    try{
+      const response=await call('POST',payPath,body);
+      if(req!==paymentRequest)return;
+      if(response.ok){
+        paymentList(response.body.providers);
+        message(remove?guide.name+' disconnected.':guide.name+' saved. '+(body.testMode?guide.test:'Send a live event from the provider.')+' Refresh status to check delivery.');
+        return;
+      }
+      message(({400:'Check the signing secret. Expected '+guide.prefix+'.',401:'Session expired. Sign in again.',403:'Open your site’s dashboard directly to save.',409:'Connection changed. Go back to load the latest settings.',503:'Cannot access the server key or payment settings. Check the server files.'})[response.status]||'Unable to save. Try again.',true);
+    }catch{if(req===paymentRequest)message('Could not confirm the change. Go back to check the connection.',true);}
+    finally{controls.forEach(x=>x.disabled=false);}
+  }
+}
+
+// ---------- Confirmed sales ----------
+var selectedCurrency='', salesRequest=0;
+function renderRevenue(){
+  var el=$('#v-revenue'), request=++salesRequest;
+  el.innerHTML='<p class="mut">Loading confirmed sales…</p>';
+  api('revenue?'+qs()).then(function(reports){
+    if(request!==salesRequest)return;
+    var button='<button id="togglePayments" aria-haspopup="dialog">Payment integrations</button>';
+    if(!reports.length){
+      el.innerHTML='<div class="panel"><h3>No paid orders in this selection</h3><p>Connect a payment provider to track revenue by source and campaign, or try another date range or tag.</p><div class="row">'+Object.keys(paymentGuide).map(payLogo).join('')+button+'</div></div>';
+      $('#togglePayments').onclick=openPayments;
+      return;
+    }
+    function show(){
+      var r=reports.find(function(x){return x.currency===selectedCurrency;})||reports[0];
+      function cash(n){return money(n,r.currency);}
+      function breakdown(title,rows,key){
+        var campaign=key==='campaign', max=rows.reduce(function(m,x){return Math.max(m,x.revenueMinor);},1);
+        return '<div class="panel"><h3>'+title+'</h3><table><tr><th>'+(key==='tag'?'Version':key)+'</th><th class="n">Orders</th><th class="n">Gross</th><th class="n">Net</th></tr>'+
+          rows.map(function(x){
+            var label=esc(x[key]||({campaign:'No campaign',source:'Unattributed',tag:'Untagged',provider:'Manual'})[key]);
+            if(key==='provider'&&Object.keys(paymentGuide).includes(x.provider))label=payLogo(x.provider);
+            var channels=campaign&&x.channels.length?'<tr><td colspan="4"><details><summary>Sources for '+label+'</summary>'+
+              x.channels.map(function(c){
+                return '<div class="row">'+esc(c.source||'Unattributed')+(c.medium?' / '+esc(c.medium):'')+
+                  '<span class="spacer"></span>'+num(c.orders)+' orders · '+cash(c.revenueMinor)+'</div>';
+              }).join('')+'</details></td></tr>':'';
+            return '<tr><td class="bar"><span class="fill" style="width:'+100*x.revenueMinor/max+'%"></span><span>'+label+'</span></td>'+
+              '<td class="n">'+num(x.orders)+'</td><td class="n">'+cash(x.revenueMinor)+'</td><td class="n">'+cash(x.netMinor)+'</td></tr>'+channels;
+          }).join('')+'</table></div>';
+      }
+      el.innerHTML='<div class="row"><span class="mut">'+num(r.linkedOrders)+' of '+num(r.orders)+' orders linked to a visit · Paid in this period (UTC)</span><span class="spacer"></span>'+
+        button+(reports.length>1?'<select id="currency" aria-label="Currency">'+reports.map(function(x){
+          return '<option'+(x===r?' selected':'')+'>'+esc(x.currency)+'</option>';
+        }).join('')+'</select>':esc(r.currency))+'</div>'+
+        '<div class="cards">'+card('Net revenue',cash(r.netMinor))+card('Gross revenue',cash(r.revenueMinor))+card('Refunds',cash(r.refundedMinor))+card('Chargebacks',cash(r.chargebackMinor))+card('Paid orders',num(r.orders))+card('Average order',cash(r.revenueMinor/r.orders))+'</div>'+
+        '<div class="grid2">'+breakdown('Traffic sources',r.sources,'source')+breakdown('Campaigns',r.campaigns.slice().sort(function(a,b){return Number(!a.campaign)-Number(!b.campaign);}), 'campaign')+'</div>'+
+        '<div class="panel"><h3>Conversion by visit date</h3><div id="efficiency">Loading…</div></div>'+
+        '<div class="grid2">'+breakdown('Software versions',r.versions,'tag')+breakdown('Payment providers',r.providers,'provider')+'</div>'+
+        '<p class="mut">Net deducts refunds and chargebacks from the original order, before fees. Unattributed orders have no matched visit.</p>';
+      $('#togglePayments').onclick=openPayments;
+      var box=$('#efficiency');
+      api('acquisition?'+qs()+'&currency='+r.currency).then(function(rows){
+        box.innerHTML=rows.length?'<p class="mut">Visits in this period, including later sales. Each visitor counts once per day per source.</p>'+
+          '<table><tr><th>Source</th><th class="n">Visitors</th><th class="n">Paid</th><th class="n">Rate</th><th class="n">Gross / visitor</th></tr>'+
+          rows.map(function(x){return '<tr><td>'+esc(x.source)+'</td><td class="n">'+num(x.visitors)+'</td><td class="n">'+num(x.paidVisitors)+'</td><td class="n">'+pct(x.conversionRate)+'</td><td class="n">'+cash(x.revenuePerVisitorMinor)+'</td></tr>';}).join('')+'</table>':'No visits in this period';
+      }).catch(function(){box.textContent='Conversion rates unavailable';});
+      if($('#currency'))$('#currency').onchange=function(){selectedCurrency=this.value;show();};
+    }
+    show();
+  }).catch(function(){
+    if(request!==salesRequest)return;
+    el.innerHTML='<p>Could not load sales. <button id="retrySales">Try again</button></p>';
+    $('#retrySales').onclick=renderRevenue;
+  });
 }
 
 // ---------- Downloads (conversion rate) ----------
@@ -774,14 +1133,14 @@ function drawRel(id,data){
   data.forEach(function(d){ max=Math.max(max,d.installs); cmax=Math.max(cmax,d.checks); });
   g.strokeStyle='#2a2a30'; g.lineWidth=1; g.font='11px system-ui';
   for(var i=0;i<=4;i++){ var y=pad+ch*i/4; g.beginPath();g.moveTo(pad,y);g.lineTo(W-pad,y);g.stroke();
-    g.fillStyle='#8b8b93';g.fillText(Math.round(max*(1-i/4)),4,y+3); }
+    g.fillStyle='#aaaab4';g.fillText(Math.round(max*(1-i/4)),4,y+3); }
   var n=data.length, bw=cw/n;
   data.forEach(function(d,i){
     var x=pad+i*bw+bw*0.2, w=bw*0.6, hn=d.newUsers/max*ch, hu=d.updates/max*ch;
     g.fillStyle='rgba(232,69,31,.6)'; g.fillRect(x,pad+ch-hn,w,hn);
     g.fillStyle='rgba(62,207,142,.6)'; g.fillRect(x,pad+ch-hn-hu,w,hu);
   });
-  g.fillStyle='#8b8b93'; g.font='10px system-ui';
+  g.fillStyle='#aaaab4'; g.font='10px system-ui';
   if(n>1){ g.fillText(data[0].date.slice(5),pad,H-8); g.fillText(data[n-1].date.slice(5),W-pad-24,H-8); }
   if(!cmax) return;
   g.textAlign='right'; g.fillText('line = update checks, peak '+cmax+' / day',W-pad,12); g.textAlign='left';
@@ -833,13 +1192,13 @@ function drawRate(data){
   c.width=W*dpr; c.height=H*dpr; var g=c.getContext('2d'); g.scale(dpr,dpr);
   g.clearRect(0,0,W,H);
   data=data||[];
-  if(!data.length){ g.fillStyle='#8b8b93'; g.fillText('No data',10,20); return; }
+  if(!data.length){ g.fillStyle='#aaaab4'; g.fillText('No data',10,20); return; }
   var pad=32, cw=W-pad*2, ch=H-pad*2;
   var max=0; data.forEach(function(d){ if(d.base) max=Math.max(max,d.converted/d.base); });
   max=Math.max(max,0.01); max=Math.min(1,max*1.2);
   g.strokeStyle='#2a2a30'; g.lineWidth=1; g.font='11px system-ui';
   for(var i=0;i<=4;i++){ var y=pad+ch*i/4; g.beginPath();g.moveTo(pad,y);g.lineTo(W-pad,y);g.stroke();
-    g.fillStyle='#8b8b93';g.fillText((max*(1-i/4)*100).toFixed(1)+'%',2,y+3); }
+    g.fillStyle='#aaaab4';g.fillText((max*(1-i/4)*100).toFixed(1)+'%',2,y+3); }
   var n=data.length, bw=cw/n;
   // visitors bars (context: a rate off 3 visitors is noise)
   var vmax=1; data.forEach(function(d){ vmax=Math.max(vmax,d.base); });
@@ -847,7 +1206,7 @@ function drawRate(data){
     var h=d.base/vmax*ch*0.35, x=pad+i*bw+bw*0.25, w=bw*0.5, y=pad+ch-h;
     g.fillStyle='rgba(232,69,31,.25)'; g.fillRect(x,y,w,h);
   });
-  g.strokeStyle='#3ecf8e'; g.lineWidth=2; g.beginPath();
+  g.strokeStyle='#56dfb0'; g.lineWidth=2.5; g.beginPath();
   var started=false;
   data.forEach(function(d,i){
     if(!d.base) return;
@@ -855,7 +1214,7 @@ function drawRate(data){
     started?g.lineTo(x,y):g.moveTo(x,y); started=true;
   });
   g.stroke();
-  g.fillStyle='#8b8b93';g.font='10px system-ui';
+  g.fillStyle='#aaaab4';g.font='10px system-ui';
   if(n>1){ g.fillText(data[0].date.slice(5),pad,H-8); g.fillText(data[n-1].date.slice(5),W-pad-24,H-8); }
 }
 
@@ -946,6 +1305,9 @@ function rateCell(x,prev){
 }
 var RATE_NOTE='<p class="mut" style="margin:8px 0 0">Rate = visitors who reached the goal or fired the event ÷ segment visitors. '+
   'A change counts as clear at 95% confidence with 30+ visitors a side; anything less is noise.</p>';
+function paid(s){
+  return s.revenue.map(function(r){return num(r.orders)+' · '+money(r.netMinor,r.currency);}).join('<br>')||'–';
+}
 function renderVersions(d){
   var S=d.segments;
   var tog=cmpAll?'<p class="mut" style="margin:8px 0 0">Showing every version. <button type="button" id="cmpshow">Hide small ones</button></p>':
@@ -953,12 +1315,12 @@ function renderVersions(d){
   if(!S.length) return '<p class="mut">No version with '+(cmpAll?'traffic':SMALL+'+ visitors')+' yet</p>'+tog;
   var goals=[['download','Download rate'],['purchase','Purchase rate']].filter(function(g){ return S.some(function(s){return s.goals[g[0]].rate}); });
   var ev=d.rows.slice(0,3).filter(function(r){ return r.cells.some(function(c){return c.rate}); });
-  return '<div class="panel"><h3>Versions</h3><div style="overflow-x:auto"><table><tr><th>Version</th><th class="n">Visitors</th><th class="n">Bounce</th><th class="n">Engaged</th>'+
+  return '<div class="panel"><h3>Versions</h3><div style="overflow-x:auto"><table><tr><th>Version</th><th class="n">Visitors</th><th class="n">Orders · Net</th><th class="n">Bounce</th><th class="n">Engaged</th>'+
     goals.map(function(g){ return '<th class="n">'+g[1]+'</th>'; }).join('')+ev.map(function(r){ return '<th class="n">'+esc(r.name)+'</th>'; }).join('')+'<th></th></tr>'+
     S.map(function(s,i){
       var p=S[i-1];
       return '<tr><td style="white-space:nowrap">'+esc(segLabel(s.segment))+'<br><small class="mut">'+esc(s.first)+(s.last!==s.first?' → '+esc(s.last):'')+'</small></td>'+
-        '<td class="n">'+s.visitors+'</td><td class="n">'+pct(s.bounceRate)+'</td><td class="n">'+pctOrDash(s.engagementRate)+'</td>'+
+        '<td class="n">'+s.visitors+'</td><td class="n">'+paid(s)+'</td><td class="n">'+pct(s.bounceRate)+'</td><td class="n">'+pctOrDash(s.engagementRate)+'</td>'+
         goals.map(function(g){ return rateCell(s.goals[g[0]],p&&p.goals[g[0]]); }).join('')+
         ev.map(function(r){ return rateCell(r.cells[i],p&&r.cells[i-1]); }).join('')+
         '<td>'+(s.segment!=='untagged'?'<button type="button" class="cmpba" data-f="'+esc(s.first)+'" data-l="'+esc(s.last)+'">Before / after</button>':'')+'</td></tr>';
@@ -968,7 +1330,7 @@ function verdict(r){
   return r.sig?(r.delta>0?'<b style="color:var(--ok)">better</b>':'<b style="color:var(--acc)">worse</b>'):'<span class="mut">no clear change</span>';
 }
 function renderPair(d){
-  function seg(k,s){ return '<p class="mut" style="margin:0 0 6px">'+k+' · '+esc(segLabel(s.segment))+'</p><div class="cards">'+
+  function seg(k,s){ return '<p class="mut" style="margin:0 0 6px">'+k+' · '+esc(segLabel(s.segment))+' · Orders and net '+paid(s)+'</p><div class="cards">'+
     card('Visitors',s.visitors)+card('Pageviews',s.pageviews)+card('Sessions',s.sessions)+card('Bounce rate',pct(s.bounceRate))+card('Engaged',pctOrDash(s.engagementRate))+'</div>'; }
   var rows=d.goals.filter(function(g){ return g.a.rate||g.b.rate; }).concat(d.rows);
   return '<div class="panel"><h3>Verdict</h3>'+(rows.length?
@@ -1113,7 +1475,7 @@ function renderRealtime(){
     '<div class="panel"><h3>Current pages</h3><div id="rtpages"><p class="mut">Loading…</p></div></div>';
   function poll(){
     api('realtime').then(function(d){
-      $('#rtactive').textContent=d.active;
+      $('#rtactive').textContent=d.active; $('#live').textContent='● '+d.active+' now';
       renderMap($('#rtmap'), d.countries||[], 'live');
       $('#rtpages').innerHTML=d.pages.length?'<table><tr><th>Path</th><th class="n">Active</th></tr>'+
         d.pages.map(function(p){return '<tr><td>'+esc(p.path)+'</td><td class="n">'+p.n+'</td></tr>'}).join('')+'</table>':'<p class="mut">No active visitors</p>';
@@ -1129,7 +1491,7 @@ try{ state.compare=localStorage.getItem('gm.compare')==='1'; }catch(e){}
 $('#cmp').checked=state.compare;
 // deep link: #flows / #funnels / #compare / #heatmaps / #realtime selects that view on load
 var dl=location.hash.slice(1);
-if(['flows','funnels','compare','heatmaps','realtime'].indexOf(dl)>=0){
+if(['revenue','retention','flows','funnels','downloads','compare','heatmaps','realtime'].indexOf(dl)>=0){
   state.view=dl;
   $$('#nav button').forEach(function(x){x.classList.toggle('on', x.dataset.v===dl)});
   $$('main > section').forEach(function(s){s.classList.add('hidden')});

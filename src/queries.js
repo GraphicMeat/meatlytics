@@ -216,6 +216,54 @@ function pages(db, opts) {
   return rows.map((r) => ({ ...r, avgDuration: dmap[r.path] || 0 }));
 }
 
+// Attribute adjustments to the original payment date, even if a refund
+// arrived later (or was delivered before its sale). Never offset another sale.
+function saleGroups(db, opts, columns) {
+  const { from, to } = range(opts);
+  return db.prepare(`
+    WITH paid AS (
+      SELECT * FROM sales WHERE site_id=@site AND ts>=@start AND ts<@end AND ${tagWhere(opts.tag)}
+    ), amounts AS (
+      SELECT s.*,
+        MIN(s.amount_minor, SUM(CASE WHEN a.kind='refund' THEN a.amount_minor ELSE 0 END)) refunded,
+        MAX(0, SUM(CASE a.kind WHEN 'chargeback' THEN a.amount_minor WHEN 'reversal' THEN -a.amount_minor ELSE 0 END)) disputed
+      FROM paid s LEFT JOIN adjustments a
+        ON a.site_id=s.site_id AND a.order_hash=s.order_hash AND a.currency=s.currency
+      GROUP BY s.site_id, s.order_hash
+    )
+    SELECT ${columns}, COUNT(*) orders, COUNT(session_id) linkedOrders, SUM(amount_minor) revenueMinor,
+      SUM(refunded) refundedMinor, SUM(MIN(amount_minor-refunded,disputed)) chargebackMinor,
+      SUM(MAX(0,amount_minor-refunded-disputed)) netMinor
+    FROM amounts GROUP BY ${columns} ORDER BY revenueMinor DESC, ${columns}
+  `).all({ site: opts.siteId, start: Date.parse(from + 'T00:00:00Z'),
+    end: Date.parse(to + 'T00:00:00Z') + 86400000, tag: opts.tag || null });
+}
+
+function revenue(db, opts) {
+  const group = columns => saleGroups(db, opts, columns);
+  const totals = group('currency');
+  if (!totals.length) return [];
+  const sources = group('currency, source');
+  const campaigns = group('currency, campaign');
+  const versions = group('currency, tag');
+  const providers = group('currency, provider');
+  const details = new Map();
+  for (const row of group('currency, campaign, source, medium')) {
+    if (!row.campaign) continue;
+    const key = row.currency + row.campaign;
+    if (!details.has(key)) details.set(key, []);
+    details.get(key).push(row);
+  }
+  for (const row of campaigns) row.channels = details.get(row.currency + row.campaign) || [];
+  return totals.map(total => ({
+    ...total,
+    versions: versions.filter(row => row.currency === total.currency),
+    providers: providers.filter(row => row.currency === total.currency),
+    sources: sources.filter(row => row.currency === total.currency),
+    campaigns: campaigns.filter(row => row.currency === total.currency),
+  }));
+}
+
 function sources(db, opts) {
   const { from, to } = range(opts);
   const p = { siteId: opts.siteId, from, to, tag: opts.tag };
@@ -709,6 +757,7 @@ function segmentStats(db, opts, seg) {
        WHERE site_id=@siteId AND type='download' AND ${DAY} BETWEEN @from AND @to AND ${tagWhere(seg.tag)}`
     )
     .get(p).n;
+  s.revenue = saleGroups(db, p, 'currency');
   s.goals = { download: rate(downloads), purchase: rate(s.purchases) };
   s.events = eventsList(db, { ...p, by: opts.by }).map((e) => ({ ...e, rate: s.visitors ? e.uniques / s.visitors : 0 }));
   return s;
@@ -802,4 +851,4 @@ function compareAll(db, opts) {
   return { segments, rows, hidden };
 }
 
-module.exports = { PROP_KEY, PURCHASE_RE, purchasePaths, overview, previousRange, pages, sources, flows, funnel, autoFunnels, goalEvents, conversions, signalSince, signalCount, signalDaily, heatmap, realtime, eventsList, outbound, countries, platforms, tags, compare, compareAll, sig, range, vwClause, normalizeExcludes };
+module.exports = { PROP_KEY, PURCHASE_RE, purchasePaths, overview, previousRange, pages, revenue, sources, flows, funnel, autoFunnels, goalEvents, conversions, signalSince, signalCount, signalDaily, heatmap, realtime, eventsList, outbound, countries, platforms, tags, compare, compareAll, sig, range, vwClause, normalizeExcludes };

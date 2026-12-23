@@ -1,5 +1,7 @@
 'use strict';
-const { getSalt, visitorHash, resolveSession } = require('./identity');
+const { getSalt, visitorHash, resolveSession, SESSION_GAP_MS } = require('./identity');
+
+const { createHmac, randomBytes } = require('node:crypto');
 
 const MAX_EVENTS = 50;
 const MAX_BODY = 32 * 1024;
@@ -171,17 +173,39 @@ function createCollector(store, opts, isOwner = () => false) {
     return true;
   }
 
+  // Only an explicit host callback can enable linking. The beacon cannot
+  // supply a persistent identifier. The daily session ID still rotates.
+  let personKey;
+  if (opts.returningVisitor) {
+    store.db.prepare("INSERT OR IGNORE INTO meta(key,val) VALUES ('cohortKey',?)").run(randomBytes(32).toString('hex'));
+    personKey = store.metaGet('cohortKey');
+  }
+  function personFor(req) {
+    if (!personKey) return null;
+    const value = opts.returningVisitor(req);
+    if (typeof value !== 'string' || !value.trim() || value.length > 255) return null;
+    return createHmac('sha256', personKey).update(siteId + '\0' + value).digest('hex');
+  }
+  function remember(stamp) {
+    if (stamp.person) store.db.prepare(`INSERT OR IGNORE INTO returning_sessions
+      (site_id, session_id, person, ts) VALUES (?,?,?,?)`).run(siteId, stamp.session, stamp.person, stamp.ts);
+  }
+  function dailyVisitor(salt, ip, ua, person) {
+    return person ? visitorHash({ salt, ip: 'member:', ua: person, siteId }) : visitorHash({ salt, ip, ua, siteId });
+  }
+
   // Identity + request context shared by the beacon and by server-side track(),
   // so a redirect hit and a browser beacon resolve to the same visitor.
-  function stampFor(ip, ua, lang, countryHeader) {
+  function stampFor(ip, ua, lang, countryHeader, req) {
     const ts = Date.now();
     const dateStr = new Date(ts).toISOString().slice(0, 10);
     const salt = getSalt(store.db, dateStr);
-    const visitor = visitorHash({ salt, ip, ua, siteId });
+    const person = personFor(req);
+    const visitor = dailyVisitor(salt, ip, ua, person);
     const session = resolveSession(store.db, visitor, ts);
     const plat = parseUA(ua);
     return {
-      ts, siteId, visitor, session,
+      ts, siteId, visitor, session, person,
       country: resolveCountry(countryHeader),
       browser: plat.browser, os: plat.os, device: plat.device,
       lang: parseLang(lang),
@@ -189,14 +213,26 @@ function createCollector(store, opts, isOwner = () => false) {
     };
   }
 
-  function ingest(body, ip, ua, lang, countryHeader) {
+  function ingest(body, ip, ua, lang, countryHeader, req) {
     if (!body || typeof body !== 'object' || !Array.isArray(body.e)) return;
-    const stamp = stampFor(ip, ua, lang, countryHeader);
+    const stamp = stampFor(ip, ua, lang, countryHeader, req);
     stamp.tag = cleanTag(body.g) || version; // batch-level: one page load, one tag
+    const host = String(req.headers.host || '').toLowerCase().split(':')[0].replace(/^www\./, '');
+    let pageview = false;
     for (const ev of body.e.slice(0, MAX_EVENTS)) {
       const row = mapEvent(ev, stamp);
-      if (row) queue.push(row);
+      if (!row) continue;
+      if (row.type === 'pageview') {
+        pageview = true;
+        if (row.ref_domain === host) {
+          row.ref_domain = null;
+          row.ref_class = 'direct';
+        }
+        remember(stamp);
+      }
+      queue.push(row);
     }
+    return pageview;
   }
 
   // Client IP, honoring the first X-Forwarded-For hop (same rule as middleware).
@@ -233,17 +269,68 @@ function createCollector(store, opts, isOwner = () => false) {
     if (isOwner(req)) return false;
     const e = ev || {};
     const type = TYPES.has(e.type) ? e.type : 'download';
-    const stamp = stampFor(ipOf(req), ua, req.headers['accept-language'], req.headers['cf-ipcountry']);
+    const stamp = stampFor(ipOf(req), ua, req.headers['accept-language'], req.headers['cf-ipcountry'], req);
     const row = mapEvent(
       { t: type, p: e.path || sourcePath(req), f: e.name, n: e.name, pr: e.props },
       stamp
     );
     if (!row) return false;
+    if (row.type === 'pageview') remember(stamp);
     queue.push(row);
     return true;
   }
 
-  function middleware(req, res) {
+  // Snapshot at checkout, before the browser leaves for a payment provider.
+  // Looking up a session must not create one or extend its lifetime.
+  function captureAttribution(req) {
+    const ua = req?.headers?.['user-agent'];
+    if (!ua || BOT_RE.test(ua) || isOwner(req) || (opts.respectDNT && req.headers.dnt === '1')) return null;
+    const now = Date.now();
+    const salt = store.metaGet('salt:' + new Date(now).toISOString().slice(0, 10));
+    const person = personFor(req);
+    flush();
+    // Take the first page of each visit, ignoring internal navigation. A
+    // consented return can credit an earlier visit even across UTC midnight.
+    const landing = store.db.prepare(`SELECT session_id, utm_source, utm_medium, utm_campaign, ref_domain, tag
+      FROM events WHERE site_id=? AND session_id=? AND type='pageview'
+      ORDER BY ts, id LIMIT 1`);
+    let row;
+    if (person) {
+      const visits = store.db.prepare(`SELECT session_id FROM returning_sessions
+        WHERE site_id=? AND person=? AND ts>=? ORDER BY ts DESC`).all(siteId, person, now - 30 * 86400000);
+      for (const visit of visits) {
+        const first = landing.get(siteId, visit.session_id);
+        if (!first) continue;
+        if (opts.attributionModel === 'first') row = first;
+        else {
+          row ||= first;
+          if (first.utm_source?.trim() || first.utm_medium?.trim() || first.utm_campaign?.trim() || first.ref_domain) {
+            row = first;
+            break;
+          }
+        }
+      }
+    }
+    // Consent may first become available at checkout. Preserve the current
+    // anonymous landing without adding that visit to the returning cohort.
+    if (!row && salt) {
+      const visitor = dailyVisitor(salt, ipOf(req), ua, null);
+      const session = store.db.prepare('SELECT session_id FROM sessions WHERE visitor=? AND last_ts>=?')
+        .get(visitor, now - SESSION_GAP_MS);
+      if (session) row = landing.get(siteId, session.session_id);
+    }
+    if (!row) return null;
+    const host = String(req.headers.host || '').toLowerCase().split(':')[0].replace(/^www\./, '');
+    const ref = row.ref_domain === host ? null : row.ref_domain;
+    return {
+      source: row.utm_source?.trim() || ref || (row.utm_campaign?.trim() || row.utm_medium?.trim() ? 'Unknown source' : 'Direct'),
+      medium: row.utm_medium?.trim() || null,
+      campaign: row.utm_campaign?.trim() || null,
+      tag: row.tag, sessionId: row.session_id,
+    };
+  }
+
+  function middleware(req, res, references) {
     // Always 204: never give a prober an oracle. Drop silently on any issue.
     const done = () => {
       res.statusCode = 204;
@@ -280,7 +367,11 @@ function createCollector(store, opts, isOwner = () => false) {
         return done();
       }
       try {
-        ingest(body, ip, ua, lang, req.headers['cf-ipcountry']);
+        const pageview = ingest(body, ip, ua, lang, req.headers['cf-ipcountry'], req);
+        if (pageview && references) {
+          const tokens = references(req);
+          if (tokens) res.setHeader('X-GM-Checkout', JSON.stringify(tokens));
+        }
       } catch {
         /* drop */
       }
@@ -313,7 +404,7 @@ function createCollector(store, opts, isOwner = () => false) {
     flush();
   }
 
-  return { middleware, track, flush, stop };
+  return { middleware, track, captureAttribution, flush, stop };
 }
 
 module.exports = { createCollector, classifyRef, mapEvent, resolveCountry, parseUA, parseLang, cleanTag };

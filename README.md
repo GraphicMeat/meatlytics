@@ -1,17 +1,37 @@
 # meatlytics
 
-Self-hosted website analytics that weighs nothing and shares nothing.
+See where visitors drop off before a download, signup or purchase. Compare
+releases and explore the paths people took, all on your own Node server.
+
+![Meatlytics dashboard with sample traffic and goal conversions](docs/overview.png)
+
+## Try the dashboard
+
+From a checkout, run `npm ci` and `npm run demo`. Open the
+[local demo](http://127.0.0.1:4173/_analytics). It uses 60 days of generated
+events in memory. No account or tracker installation is needed. Settings and
+writes are disabled. The sample resets when the process restarts.
+
+Open **Explore funnels** to see how many sessions continued from pricing to
+checkout. **Goal conversions** counts sessions that reached a goal by any route.
+**Success visitors** counts each visitor once per day on success pages.
+Open **Revenue** for confirmed orders by source and campaign.
+Use **Compare** to check how the sample releases v1 and v2 performed.
+
+## How it runs
 
 One npm package, mounted as middleware on the Node server you already run.
-Tracker, collector, storage, and dashboard all ship inside it. Every byte of
-analytics data stays on your server — no third-party requests from the client,
-and none from the backend unless you opt in to GitHub release counts (below),
-which only reads public numbers and sends nothing. The client half is a build
-gate, not a promise.
+Tracker, collector, storage and dashboard ship together. The tracker and
+dashboard only request same-origin assets. Optional features include public
+GitHub release counts, checkout references and a report callback you control.
+
+[Connect Stripe, Paddle Billing or Lemon Squeezy](docs/payments.md) from the
+dashboard. The existing same-origin tracker links supported checkouts to
+campaigns and software releases without changes to your site's JavaScript.
 
 ```
-tracker         1.8 KB gzipped   (hard-gated at 3 KB — GA is ~50 KB, Plausible ~1 KB with fewer features)
-dashboard      18.6 KB gzipped   single self-contained HTML file, no framework (72 KB raw budget)
+tracker         3 KB gzip budget for each variant, including automatic checkout linking
+dashboard      72 KB raw HTML budget, no framework, same-origin map and payment icons
 dependencies    1                (better-sqlite3)
 collect
 throughput      ~139,000 req/s   measured on a laptop, sub-ms latency
@@ -24,7 +44,7 @@ Add one script tag. No configuration, no event wiring:
 - **Pageviews** — including SPA route changes (History API)
 - **Sessions, flows** — entry → path → exit chains with drop-off counts
 - **Funnels** — an automatic funnel to every goal (purchase, download, your busiest custom events) from the paths converting sessions share, plus an ad-hoc builder for pages or custom events, all computed retroactively with no pre-registration
-- **Purchases** — views of checkout/billing/donation success pages, auto-detected (or listed in Settings), as an Overview card with a rate per visitor
+- **Purchases** — views of checkout/billing/donation success pages, auto-detected (or listed in Settings), as Success visitors in Overview
 - **Click + mouse heatmaps** — rendered as an overlay on your live page, per viewport class (mobile/tablet/desktop)
 - **Outbound links, file downloads, form submits** (form id only — never field values)
 - **New users vs updates** — opt-in: GitHub release download counts against website download clicks, per release and per day, plus an estimate of active installs from updates and update checks, in the Downloads tab
@@ -70,6 +90,178 @@ conversion to the same-origin `Referer` page — the page the visitor clicked
 from, not the redirect route — so the Downloads tab reads as a per-page
 conversion rate. A "download" means the visitor asked for the file; whether the
 bytes landed isn't observable when the asset is hosted elsewhere.
+
+### Revenue attribution
+
+[Revenue](http://127.0.0.1:4173/_analytics#revenue) shows gross sales, order
+count and average order value by currency. The source and campaign tables
+describe the same orders. The linked order count shows how many payments
+matched a visit. Expand a campaign to see its source and medium.
+Select a date range by payment date (UTC) or filter by the landing page tag.
+
+![Revenue dashboard with generated sales](docs/revenue.png)
+
+Connect Stripe, Paddle Billing or Lemon Squeezy from **Revenue → Payment
+integrations**. Copy your webhook URL into the provider dashboard and save the
+signing secret in Meatlytics. The [no-code setup guide](docs/payments.md)
+covers testing, replacing a secret, disconnecting, and backup of the private
+`<dbPath>.payments.key` file. No restart is required.
+
+**Automatic campaign credit.** On connected sites, the existing `/gm.js`
+sends the landing page promptly. The server returns random references that
+the tracker attaches to supported checkouts, including links added after
+page load. This preserves existing reference fields and custom metadata.
+Only signed provider events record payments and supported adjustments.
+Dashboard **Test** verifies delivery without adding orders to Revenue.
+
+| Provider | [Automatic checkout coverage](docs/payments.md#automatic-checkout-references) |
+| --- | --- |
+| Stripe | `buy.stripe.com` Payment Links, plus buy buttons and pricing tables when the reference is ready before initialization |
+| Paddle Billing | `.paddle_button[data-items]` and global `Paddle.Checkout.open({ items })` for new transactions |
+| Lemon Squeezy | `*.lemonsqueezy.com/checkout/buy/…` links and the global `LemonSqueezy.Url.Open` method for those links |
+
+For custom checkout domains, private SDKs, unsupported widgets, pre-created
+sessions or transactions, use the [server checkout helper](docs/payments.md#manual-checkout-integration).
+Customers can always proceed before the tracker is ready. An order without
+a matching visit appears under **Unattributed**. On existing Stripe
+destinations, enable both `invoice.paid` and `invoice_payment.paid` for
+[subscription matching](docs/payments.md#stripe).
+
+**Other payment systems.** Use the manual hooks below when your own server
+records a sale. Choose one recording path per order.
+
+**1. Send the first pageview promptly.** If you use only manual hooks, add
+`data-attribution` to the tracker script to send the landing page immediately.
+Connected providers already trigger this behavior. It adds no cookie.
+
+```html
+<script defer src="/gm.js" data-attribution></script>
+```
+
+**2. Capture the visit when creating the order.** On the application server,
+save the result with your pending order before sending the customer to checkout.
+Here `track` is the middleware returned by `analytics(...)` and `orders` is
+your own order store.
+
+```js
+const attribution = track.captureAttribution(req);
+await orders.saveAttribution(order.id, attribution);
+```
+
+**3. Record payment once confirmed.** Run this inside your existing verified
+payment handler. Read the order and amount from trusted server data. Do not
+accept a browser-supplied amount, attribution object or success URL as proof
+of payment. A payment webhook has the provider's network identity, so use the
+saved context from checkout.
+
+```js
+const order = await orders.findById(paidOrderId);
+if (order.status === 'paid') {
+  track.recordSale({
+    orderId: String(order.id),
+    amountMinor: order.paidAmountMinor, // 2999 for EUR 29.99, 2999 for JPY 2999
+    currency: order.currency,           // ISO code, e.g. EUR
+    paidAt: new Date(order.paidAt).getTime(),
+    attribution: order.attribution
+  });
+}
+```
+
+Use a stable opaque order ID (1–255 characters) and the original payment time
+on every retry. The site and hashed ID identify one order. The first insert
+returns true. Duplicates and payments older than 90 days return false. Sales
+and their deduplication keys expire with the 90-day raw data window. Omitting
+`paidAt` uses receipt time. Invalid amounts, currencies, IDs or future times
+throw. Handle reporting errors separately from payment fulfillment. Apply
+individual successful refunds with a stable adjustment ID per refund.
+
+```js
+track.recordRefund({
+  orderId: String(order.id), adjustmentId: String(refund.id),
+  amountMinor: refund.amountMinor, currency: order.currency,
+  occurredAt: new Date(refund.createdAt).getTime(),
+});
+```
+
+Net revenue deducts refunds and chargebacks from the original paid order.
+Adjustments can arrive before payment. Repeated adjustment IDs count once.
+Fees, foreign exchange and payouts are outside this report.
+
+**How attribution works.** By default the first recorded pageview of the current
+session supplies the UTM source, medium, campaign and tag. Source falls back
+to the external referring domain. Direct means no external referrer or UTM
+signal. A campaign without a source or referrer has an unknown source.
+No matching visit yields null, which puts the paid order in Unattributed
+if recorded. This can happen when tracking is blocked, excluded, delayed,
+or the visitor changes network or browser. The existing session ends after
+30 minutes of inactivity or at UTC midnight. A saved snapshot can still be
+used after that point. Keep personal details out of campaign parameters.
+Respect your tracking preferences when deciding whether to record unmatched sales.
+
+The authenticated `GET /gm/api/revenue?from=YYYY-MM-DD&to=YYYY-MM-DD&tag=v1`
+returns one entry per currency with `orders`, `revenueMinor` (gross),
+`refundedMinor`, `chargebackMinor`, `netMinor`, `sources`, `campaigns`,
+`providers` and `versions`. Each named campaign includes `channels` with
+its source and medium. The Versions and Before / after views in Compare
+show orders and net revenue in each currency. The tag is the credited
+landing version. Success pages and custom events cannot backfill revenue.
+
+**Conversion by visit date** groups visits that started in the chosen period.
+It includes later paid orders that link to those sessions. A visitor counts
+once per day per source. Paid visitors divided by visitors gives conversion
+rate. Gross per visitor includes repeat orders. Unmatched sales contribute
+only to the payment-date report. Use the authenticated
+`GET /gm/api/acquisition?currency=EUR` with optional `from`, `to` and `tag`.
+
+### Returning visitors and retention
+
+Cross-session tracking is off by default. To enable it, use a synchronous
+callback that reads a consented, opaque ID from your own server session.
+Make the session available on the beacon and checkout routes before mounting
+Meatlytics. Return null for everyone else. Never use an email or IP address.
+
+```js
+const track = analytics({
+  siteId, dbPath,
+  returningVisitor: req => req.session?.analyticsConsent ? req.session.analyticsId : null,
+  attributionModel: 'lastNonDirect', // or 'first'
+});
+```
+
+The callback links consented visits using a keyed digest stored locally.
+`lastNonDirect` credits the most recent non-direct landing in the past
+30 days, falling back to the latest direct visit. `first` credits the
+earliest recorded landing in those 30 days. Without a linked visit, checkout
+can still match the current anonymous session. The Retention tab groups
+consenting visitors by the Monday of their first observed visit in the
+retained history. Each of the next four columns shows the share returning
+in that week. Incomplete weeks show a dash. Choose 3M to see more cohorts.
+The report is site-wide and ignores release tags.
+
+### Scheduled reports and threshold alerts
+
+Pass a host delivery callback to opt in. This example logs locally. Supply
+your own mail or notification transport to deliver the digest elsewhere.
+
+```js
+const track = analytics({
+  siteId, dbPath,
+  reports: {
+    cadence: 'weekly', // or 'daily'
+    minVisitors: 100, minOrders: 2,
+    send: async digest => console.log(digest),
+  },
+});
+```
+
+On startup and hourly, the running process checks the latest completed UTC
+day or Monday–Sunday week. A successful delivery is remembered in SQLite.
+If delivery fails, throw or reject to allow a retry. The callback receives
+site ID, dates, cadence, visitors, pageviews, sessions, orders, gross and
+net totals per currency, and `alerts` for counts below either minimum.
+Alerts are part of scheduled reports. No visitor IDs or campaign labels
+are sent. `track.reports.run()` checks immediately. A stopped service skips
+older missed periods and resumes with the latest completed one.
 
 ### Purchases (success page views)
 
@@ -397,20 +589,26 @@ analytics({
   peers,              // optional. [{ name, url, apiKey }] — see Hub mode
   respectDNT,         // optional, default false. if true, tracker no-ops when the browser signals Do Not Track
   version,            // optional. deploy version stamped on untagged events; default env MEATLYTICS_VERSION; false = off
+  payments,           // optional. server overrides for dashboard-managed payment credentials
+  returningVisitor,   // optional. consented, opaque identity from the host
+  attributionModel,   // optional. 'lastNonDirect' or 'first' for linked visits
+  reports,            // optional. { send, cadence, minVisitors, minOrders }
   github,             // optional. GitHub releases to split new users from updates — see above
   githubFetch,        // optional. fetch implementation for `github` (proxy, auth, tests)
 })
 ```
 
-Returns middleware with two extras for tests/ops: `middleware.store` (the
-SQLite-backed store) and `middleware.stop()` (stops flush + nightly timers).
+Middleware exposes tracking hooks plus `middleware.store` (the
+SQLite-backed store) and `middleware.stop()` (stops collection, reports and background timers).
 
 ### Routes it mounts
 
 | Route | Purpose | Auth |
 |---|---|---|
-| `GET /gm.js` | Tracker script | public |
-| `POST /gm/e` | Collect endpoint | public, rate-limited, always 204 |
+| `GET /gm.js` | Tracker script, includes checkout linking on connected sites | public |
+| `POST /gm/e` | Collect events. Eligible same-origin landing requests can receive opaque references in the `X-GM-Checkout` response header | public, rate-limited, always 204 |
+| `GET /gm/payment-logos.svg` | Payment provider icons | public |
+| `POST /gm/webhooks/:provider` | Configured payment provider | Provider signature |
 | `GET /_analytics` | Dashboard | passkey login, HttpOnly session cookie |
 | `GET /_analytics/login?key=` | Direct login link (magic link) via `apiKey` | throttled |
 | `POST /_analytics/webauthn/auth-options` | Start a sign-in ceremony | public, throttled (409 if no passkeys yet) |
@@ -420,6 +618,8 @@ SQLite-backed store) and `middleware.stop()` (stops flush + nightly timers).
 | `GET /_analytics/api/passkeys` | List registered passkeys | dashboard session |
 | `POST /_analytics/api/passkeys/rename` | Rename a passkey | dashboard session |
 | `POST /_analytics/api/passkeys/delete` | Delete a passkey (refuses the last one) | dashboard session |
+| `GET /_analytics/api/payments` | Connection status and revisions, no secrets | Dashboard session |
+| `POST /_analytics/api/payments` | Connect, rotate or disconnect a dashboard-managed provider | Dashboard session, same-origin JSON |
 | `GET /_analytics/api/key` | Read the current `apiKey` | dashboard session |
 | `POST /_analytics/api/key/rotate` | Mint a new `apiKey` (400 if `opts.apiKey` overrides it) | dashboard session |
 | `GET /_analytics/api/purchases` | Purchase pages override: `{paths, detected}` (`detected` = pages counted now) | dashboard session |
@@ -429,6 +629,10 @@ SQLite-backed store) and `middleware.stop()` (stops flush + nightly timers).
 | `GET /gm-overlay.js` | Heatmap overlay module (lazy-loaded, dashboard preview only) | public |
 | `GET /gm/api/overview` | Totals, bounce + engagement rate, purchases, timeseries; `?compare=prev` adds `previous` (same stats for the equal-length period before `from`) | Bearer `apiKey` or dashboard session |
 | `GET /gm/api/pages` | Top pages | " |
+| `GET /gm/api/revenue` | Gross, net, adjustments and orders per currency, source, campaign, provider and version | " |
+| `GET /gm/api/payments` | Configured providers and last webhook delivery | " |
+| `GET /gm/api/acquisition` | Visit-date conversion and gross revenue per visitor by source, requires currency | " |
+| `GET /gm/api/retention` | Weekly return rates for linked visits | " |
 | `GET /gm/api/sources` | Referrer classes, domains, campaigns | " |
 | `GET /gm/api/flows` | Session path chains | " |
 | `GET /gm/api/funnel` | Ad-hoc funnel: `?steps=/,/pricing,signup` | " |
@@ -463,7 +667,7 @@ older version that do not send the field are left out, not counted as 0).
 
 ## Privacy
 
-Built to the Plausible/Fathom standard — stricter in places:
+Default tracking and optional data flows
 
 - **No cookies, no localStorage, no fingerprinting** for visitors. The only
   cookie is the dashboard owner's own login session, scoped to `/_analytics`
@@ -478,33 +682,24 @@ Built to the Plausible/Fathom standard — stricter in places:
   Login sets a signed, HttpOnly `gm_owner` cookie (site-wide, 7 days, same
   lifetime as the session) that the collector checks; opening the dashboard
   with a live session refreshes it. Visitors never get it.
-- **Cookieless identity:** `visitor = SHA256(dailySalt + ip + userAgent + siteId)`,
+- **Default daily identity:** `visitor = SHA256(dailySalt + ip + userAgent + siteId)`,
   truncated to 16 bytes. The salt rotates at UTC midnight and the old salt is
-  discarded — after 24 hours nobody, including you, can re-derive who was who.
+  discarded. Opt-in returning visitors also have a separate keyed digest.
 - **Raw IP and user-agent never touch disk.** Used in memory for the hash and
   rate limiting, then gone. A session = same hash, <30 min gap.
 - **Zero third-party requests** from the tracker and dashboard, enforced at
   build time: `scripts/build.js` fails if an external URL appears in either
   bundle. The one backend exception is opt-in: `github` GETs public release
   counts from `api.github.com` — nothing about your visitors is sent.
-- **Retention:** raw events 90 days, then pruned. Daily aggregates kept forever.
+- **Retention:** raw events, sales, adjustments, checkout references and linked sessions are pruned after 90 days. Daily aggregates are retained.
 - **Bots** filtered by user-agent at collect time, never stored.
 - **Form tracking records the form's id — never its values.**
 
-Because there are no cookies and no persistent identifiers, no cookie-consent
-banner is required. A short disclosure in your privacy policy is still good
-practice (not legal advice) — here's one you can paste:
-
-> **Analytics.** This site uses self-hosted, first-party analytics. All
-> analytics data is processed and stored on our own server and is never shared
-> with, or sent to, any third party. We do not use analytics cookies and we do
-> not store personal information. Visits are counted using an anonymous
-> identifier derived from your IP address and browser signature, hashed with a
-> secret key that is automatically deleted every 24 hours — after that,
-> re-identifying any visitor is impossible, even for us. Raw IP addresses and
-> browser signatures are never written to disk. What we record: pages viewed,
-> referring site, clicks, scrolling, and approximate time on page — in
-> aggregate, to understand which content works and to improve the site.
+When enabled, payment integrations send an opaque provider-specific reference
+through checkout and receive signed events. References can appear in
+checkout URLs. Meatlytics keeps the associated campaign and visit details
+on your server. Report delivery uses your callback.
+Adapt site disclosures and consent controls to these optional data flows.
 
 ## Hub mode (multi-site dashboard)
 
@@ -536,6 +731,12 @@ must stay same-origin — the tracker posts to `/gm/e` with no CORS by design
 paths to the Node process in your existing server block:
 
 ```nginx
+# Preserve the public origin for dashboard settings.
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-Proto $scheme;
+# When nginx is the public edge, replace client-supplied forwarding headers.
+# Behind a CDN, first configure real_ip for the trusted CDN addresses.
+proxy_set_header X-Forwarded-For $remote_addr;
 location = /gm.js         { proxy_pass http://127.0.0.1:3000; }
 location = /gm-overlay.js { proxy_pass http://127.0.0.1:3000; }
 location /gm/             { proxy_pass http://127.0.0.1:3000; }
@@ -548,21 +749,25 @@ goes stale the moment an update adds an asset (e.g. `/gm/world.svg`), and with
 an `/index.html` catch-all below it the failure is silent: the dashboard gets
 your homepage instead of a 404. Keep these above any catch-all regex
 locations. The script tag on the static pages stays a plain relative `/gm.js`.
+Allow `/gm.js` to revalidate when a connection changes. Keep the public
+`Host`, `Origin` and `X-GM-Checkout` headers intact. Forward the checkout
+header on both the landing request and the HTTP 204 response, which must
+remain uncached. See [payment deployment notes](docs/payments.md#storage-and-deployment).
 
 **Deploying with `rsync --delete`?** Exclude the SQLite files (`analytics.db`,
-`-wal`, `-shm`) or every deploy silently wipes your history — and the
+`-wal`, `-shm`) and `analytics.db.payments.key` or every deploy silently wipes your history — and the
 registered passkeys with it.
 
 ## How it stays fast
 
 - The tracker batches events in memory and flushes with `navigator.sendBeacon`
-  on tab-hide/close and every 15 s — near-zero network chatter, nothing lost
-  when the tab closes.
-- The collect endpoint does ~no synchronous work: validate, stamp, queue,
-  respond 204. A background flusher writes batches to SQLite (WAL mode) in
-  single transactions every 2 s.
-- Every dashboard asset is pre-built, gzipped, cached; the whole dashboard is
-  one HTML file with hand-drawn canvas charts.
+  on tab hide or close and every 15 seconds. On connected sites it sends the
+  first pageview via same-origin `fetch` to read checkout references.
+- The collector writes ordinary batches to SQLite in a transaction every two
+  seconds. When issuing checkout references it flushes pending events first
+  so the landing visit is available immediately.
+- The dashboard bundles styles, scripts and canvas charts in one HTML file.
+  The map and payment icons load from the same origin.
 - Rollups + pruning run in-process nightly. No cron, no workers, no queue —
   nothing to operate besides your existing Node process.
 
@@ -570,11 +775,13 @@ registered passkeys with it.
 
 ```
 npm test          # node:test — unit + integration, no external services
-npm run build     # builds dist/gm.js + dist/dashboard.html, enforces size gates
+npm run build     # builds both tracker variants and the dashboard, enforces size gates
+npm run verify:attribution   # synthetic signed checkouts in a disposable database
 ```
 
-Size budgets are enforced by the build: tracker ≤ 3072 bytes gzipped,
-dashboard ≤ 72 KB raw.
+Each tracker variant has a 3072-byte gzip limit. The dashboard HTML has a
+72 KB raw limit. The dashboard uses payment provider brand marks from
+[Simple Icons](https://github.com/simple-icons/simple-icons/tree/develop/icons).
 
 ## License
 

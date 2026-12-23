@@ -7,12 +7,18 @@
     "src",
     "dist",
     "scripts",
-    "README.md"
+    "README.md",
+    "docs/payments.md",
+    "docs/payment-integrations.png",
+    "docs/overview.png",
+    "docs/revenue.png"
   ],
   "scripts": {
     "test": "node --test test/*.test.js",
     "build": "node scripts/build.js",
-    "prepare": "node scripts/build.js"
+    "verify:attribution": "node scripts/verify-attribution.js",
+    "prepare": "node scripts/build.js",
+    "demo": "node scripts/demo.js"
   },
   "keywords": [
     "analytics",
@@ -33,6 +39,7 @@
     "better-sqlite3": "^12.11.1"
   },
   "devDependencies": {
+    "esbuild": "0.28.1",
     "supertest": "^7.0.0"
   },
   "license": "AGPL-3.0-only"

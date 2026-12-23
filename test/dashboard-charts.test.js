@@ -83,7 +83,8 @@ test('visitors chart previous-period overlay outlines previous visitors', () => 
 });
 
 test('overview renders a Visitors panel below Traffic, single-site and hub', () => {
-  const below = HTML.match(/<h3>Traffic<\/h3><canvas id="ts" height="220"><\/canvas><\/div>'\+\n\s*'<div class="panel"><h3>Visitors<\/h3><canvas id="vs" height="220"><\/canvas><\/div>'/g) || [];
+  const below = slice('renderOverview').match(/trafficChart\(\)[\s\S]*?<h3>Visitors<\/h3><canvas id="vs" height="220"><\/canvas>/g) || [];
+  assert.match(slice('trafficChart'), /<canvas id="ts"/);
   assert.equal(below.length, 2, 'both overview branches');
   assert.equal((HTML.match(/drawTS\(o\.timeseries,o\.previous,'vs','visitors'\)/g) || []).length, 2);
   assert.equal((HTML.match(/drawTS\(o\.timeseries,o\.previous,'ts','pageviews',true\)/g) || []).length, 2);
@@ -148,4 +149,15 @@ test('goalGaps: saved goals the automatic view has no funnel for, in saved order
 
 test('funnels + goals code parses', () => {
   run(['esc', 'goalRows', 'goalGaps', 'drawGoals', 'renderFunnels'], '0');
+});
+
+test('overview distinguishes all conversions from the ordered path and escapes event labels', () => {
+  const summary = goals => run(['esc', 'pct', 'num', 'goalSummary'], 'goalSummary(' + JSON.stringify(goals) + ')');
+  const html = summary([{ label: '<signup>', sessions: 100, converted: 25, rate: .25,
+    steps: [{ entered: 100 }, { step: '/<start>', entered: 55 }, { step: 'signup', entered: 20 }] }]);
+  assert.match(html, /25.0%/);
+  assert.match(html, /35 sessions/);
+  assert.match(html, /&lt;signup&gt;/);
+  assert.match(html, /&lt;start&gt;/);
+  assert.match(summary([]), /custom funnel/);
 });

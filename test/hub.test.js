@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
-const request = require('supertest');
+const request = require('./request');
 const analytics = require('../src/index');
 const { tmpDbPath } = require('./helpers');
 
