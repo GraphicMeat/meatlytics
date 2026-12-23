@@ -590,6 +590,7 @@ analytics({
   respectDNT,         // optional, default false. if true, tracker no-ops when the browser signals Do Not Track
   version,            // optional. deploy version stamped on untagged events; default env MEATLYTICS_VERSION; false = off
   payments,           // optional. server overrides for dashboard-managed payment credentials
+  clientIP,           // optional. req => visitor IP as determined by your trusted reverse proxy
   returningVisitor,   // optional. consented, opaque identity from the host
   attributionModel,   // optional. 'lastNonDirect' or 'first' for linked visits
   reports,            // optional. { send, cadence, minVisitors, minOrders }
@@ -685,6 +686,9 @@ Default tracking and optional data flows
 - **Default daily identity:** `visitor = SHA256(dailySalt + ip + userAgent + siteId)`,
   truncated to 16 bytes. The salt rotates at UTC midnight and the old salt is
   discarded. Opt-in returning visitors also have a separate keyed digest.
+- **Proxy identity:** if the first forwarded address is a proxy, use the
+  `clientIP(req)` option to return the visitor address. Only trust a header
+  when the proxy overwrites it and direct access to the origin is blocked.
 - **Raw IP and user-agent never touch disk.** Used in memory for the hash and
   rate limiting, then gone. A session = same hash, <30 min gap.
 - **Zero third-party requests** from the tracker and dashboard, enforced at

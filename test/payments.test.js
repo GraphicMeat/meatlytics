@@ -216,6 +216,21 @@ test('environment setup only enables providers with signing secrets and never ex
 const autoHeaders = { ...headers, origin: 'https://shop.test', 'x-forwarded-proto': 'https',
   'sec-fetch-site': 'same-origin', 'x-gm-checkout': '1' };
 
+test('a trusted client address keeps shared proxy visits and checkout attribution separate', async t => {
+  const { app, server } = setup(t, { clientIP: req => req.headers['cf-connecting-ip'] });
+  for (const [i, source] of ['email', 'social'].entries()) {
+    await request(server).post('/gm/e').set(autoHeaders).set('CF-Connecting-IP', '192.0.2.' + (10 + i))
+      .send({ e: [{ t: 'pageview', p: '/', u: { s: source } }] }).expect(204);
+  }
+  for (const [i, source] of ['email', 'social'].entries()) {
+    const req = { headers: { ...headers, 'cf-connecting-ip': '192.0.2.' + (10 + i), 'x-forwarded-for': '192.0.2.99' } };
+    assert.equal(app.captureAttribution(req).source, source);
+    assert.ok(app.checkout(req, 'stripe').metadata.meatlytics_id);
+  }
+  assert.equal(app.store.db.prepare('SELECT COUNT(DISTINCT session_id) n FROM events').get().n, 2);
+  assert.throws(() => analytics({ siteId: 'site', dbPath: ':memory:', clientIP: true }), /clientIP/);
+});
+
 test('automatic checkout references bind three signed orders to the original landing, without checkout code', async t => {
   const { app, api, server, post } = setup(t, { payments: undefined });
   const session = { Cookie: 'gm_dash=' + app.auth.makeSession() };

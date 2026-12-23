@@ -107,6 +107,8 @@ module.exports = function analytics(opts) {
     throw new Error('meatlytics: opts.previewPath must start with "/" and contain only URL path characters');
   }
   const providers = configure(opts.payments);
+  if (opts.clientIP !== undefined && typeof opts.clientIP !== 'function')
+    throw new TypeError('clientIP must be a function');
   if (opts.attributionModel !== undefined && !['first', 'lastNonDirect'].includes(opts.attributionModel))
     throw new TypeError('attributionModel must be first or lastNonDirect');
   if (opts.returningVisitor !== undefined && typeof opts.returningVisitor !== 'function')

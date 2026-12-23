@@ -235,8 +235,13 @@ function createCollector(store, opts, isOwner = () => false) {
     return pageview;
   }
 
-  // Client IP, honoring the first X-Forwarded-For hop (same rule as middleware).
+  // Behind multiple proxies the host can supply a trusted visitor address.
+  // Use it consistently for the beacon, server events and checkout lookup.
   function ipOf(req) {
+    if (opts.clientIP) {
+      const address = opts.clientIP(req);
+      if (typeof address === 'string' && address.trim()) return address.trim();
+    }
     const xff = req.headers['x-forwarded-for'];
     return (xff ? String(xff).split(',')[0].trim() : '') || (req.socket && req.socket.remoteAddress) || '';
   }
