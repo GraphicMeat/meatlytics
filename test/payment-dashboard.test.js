@@ -177,7 +177,8 @@ test('connecting and disconnecting switch the tracker on reload without exposing
   const { server, write } = setup(t);
   require('../scripts/build').build();
   const tracker = async () => (await request(server).get('/gm.js')
-    .expect('Cache-Control', /no-cache/).expect(noSecrets).expect(200)).text;
+    .expect('Cache-Control', 'private, no-cache, must-revalidate')
+    .expect('CDN-Cache-Control', 'no-store').expect(noSecrets).expect(200)).text;
   const refs = async () => (await request(server).post('/gm/e')
     .set({ Host: 'shop.test', Origin: 'http://shop.test', 'X-GM-Checkout': '1', 'User-Agent': 'Mozilla/5.0' })
     .send({ e: [{ t: 'pageview', p: '/' }] }).expect(204)).headers['x-gm-checkout'];

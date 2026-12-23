@@ -203,7 +203,10 @@ module.exports = function analytics(opts) {
     if (m === 'GET' && p === '/gm.js') {
       // The URL stays the same when the owner connects or disconnects.
       const file = payments.enabled() && fs.existsSync(distPayments) ? distPayments : distGm;
-      res.setHeader('Cache-Control', 'public, no-cache');
+      // Some CDNs add a multi-hour browser TTL to public JS even with
+      // no-cache. Revalidate the browser copy against the current variant.
+      res.setHeader('Cache-Control', 'private, no-cache, must-revalidate');
+      res.setHeader('CDN-Cache-Control', 'no-store');
       const stat = fs.statSync(file, { throwIfNoEntry: false });
       if (stat) {
         const tag = 'W/"' + path.basename(file) + '-' + stat.size + '-' + stat.mtimeMs + '"';
