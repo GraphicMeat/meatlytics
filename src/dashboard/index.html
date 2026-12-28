@@ -44,6 +44,7 @@ nav button:focus-visible{outline-offset:-2px}
 .card .d.up{color:var(--ok)}.card .d.down{color:var(--acc)}
 main{padding:26px 20px;max-width:1160px;margin:auto;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.cards:has(.card:nth-child(8)){grid-template-columns:repeat(4,1fr)}
 .card{background:var(--panel);padding:16px 18px;box-shadow:1px 0 var(--line),0 1px var(--line)}
 .card .k{color:var(--mut);font-size:13px;font-weight:500}
 .card .v{font-size:28px;letter-spacing:-.03em;font-weight:620;margin-top:3px}
