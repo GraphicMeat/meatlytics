@@ -52,6 +52,7 @@ Add one script tag. No configuration, no event wiring:
 - **Scroll depth, time on page** (visible time, not wall-clock)
 - **Traffic sources** — referrer classification (search/social/direct) + UTM campaigns
 - **Countries** — visitor country per date range + live world map, read at ingest from Cloudflare's `CF-IPCountry` edge header (no geo database, no external API, IP still never stored; deployments not behind Cloudflare record no country)
+- **Daily averages** — visitors and pageviews per day for the selected range, in Overview. Quiet days count; days before the first retained event and after today do not. Today counts as a full day
 - **Previous-period comparison** — range presets Day / Week / Month / 3M / Year, and a "vs previous" toggle that shows the change against the equal-length period before (this week vs last week) on every overview card and as a dashed overlay on the traffic chart. Raw events are kept 90 days, so a previous period older than that shows no data
 - **Realtime** — who's on the site right now, with a pulsing world map
 

@@ -115,13 +115,25 @@ function overview(db, opts) {
   return o;
 }
 
+// Days of from..to the site has data for: not before its first retained event, not
+// after today. Quiet days in between count, so a per-day average includes them.
+function trackedDays(db, siteId, from, to) {
+  const { ts } = db.prepare('SELECT MIN(ts) ts FROM events WHERE site_id=?').get(siteId);
+  if (ts == null) return 0;
+  const start = Math.max(Date.parse(from), Date.parse(new Date(ts).toISOString().slice(0, 10)));
+  const end = Math.min(Date.parse(to), Date.parse(today()));
+  return Math.max(0, Math.round((end - start) / 86400000) + 1);
+}
+
 function overviewFor(db, opts, from, to, pp) {
   const p = { siteId: opts.siteId, from, to, ex: '[]', tag: opts.tag, pp };
   const tw = tagWhere(opts.tag);
-  const o = overviewStats(db, p, tw);
+  const days = trackedDays(db, opts.siteId, from, to);
+  const perDay = (s) => ({ ...s, visitorsPerDay: days && s.visitors / days, pageviewsPerDay: days && s.pageviews / days });
+  const o = perDay(overviewStats(db, p, tw));
   const exclude = opts.exclude || [];
   if (exclude.length) {
-    o.filtered = overviewStats(db, { ...p, ex: JSON.stringify(exclude) }, `${NOT_EXCLUDED} AND ${tw}`);
+    o.filtered = perDay(overviewStats(db, { ...p, ex: JSON.stringify(exclude) }, `${NOT_EXCLUDED} AND ${tw}`));
     o.excluded = exclude;
   }
   return o;

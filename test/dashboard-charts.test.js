@@ -103,6 +103,17 @@ test('sumSites adds purchases; a peer without the field (older version) counts a
   assert.equal(o.visitors, 16);
 });
 
+test('cards show visitors and pageviews per day; All sites adds them up', () => {
+  const site = (v, p) => ({ visitors: 9, pageviews: 9, avgDuration: 0, bounceRate: 0, visitorsPerDay: v, pageviewsPerDay: p, timeseries: [] });
+  const html = (datas) => run(['sumSites', 'num', 'perDay', 'pct', 'pctOrDash', 'fmtDur', 'card', 'delta', 'cards'],
+    'cards(sumSites(' + JSON.stringify(datas) + '))');
+  const both = html([site(1.24, 1000), site(2, 234.5)]);
+  assert.match(both, /Visitors \/ day<\/div><div class="v">3\.2</);
+  assert.match(both, /Pageviews \/ day<\/div><div class="v">1,234\.5</);
+  // a peer on an older version sends no averages: unknown, not a low number
+  assert.match(html([site(1, 1), site()]), /Visitors \/ day<\/div><div class="v">–</);
+});
+
 test('before/after windows: B = the version capped at 28 days, A = equal length right before it', () => {
   const w = (a, b) => JSON.parse(JSON.stringify(run(['beforeAfter'], 'beforeAfter(' + JSON.stringify(a) + ',' + JSON.stringify(b) + ')')));
   assert.deepEqual(w('2026-10-10', '2026-10-12'), ['2026-10-07', '2026-10-09', '2026-10-10', '2026-10-12']);

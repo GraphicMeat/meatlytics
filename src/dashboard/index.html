@@ -251,6 +251,7 @@ function fmtDur(ms){ if(!ms)return '0s'; var s=Math.round(ms/1000); if(s<60)retu
 function pct(x){ return (x*100).toFixed(1)+'%'; }
 function pctOrDash(x){ return x==null?'-':pct(x); }
 function num(n){ return n.toLocaleString(); }
+function perDay(n){ return n==null?'–':num(Math.round(n*10)/10); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]}); }
 
 function api(path){
@@ -602,9 +603,9 @@ if(PEERS.length){
 // which: 'local' handled elsewhere; a peer name picks that one site; '__all__' sums every reachable site.
 // With ?compare=prev each site also carries .previous; it is summed the same way (only when all picked sites have it).
 function sumSites(datas){
-  var visitors=0,pageviews=0,purchases=0,durSum=0,bounceSum=0,engSum=0,engW=0,tsMap={};
+  var visitors=0,pageviews=0,purchases=0,vDay=0,pDay=0,durSum=0,bounceSum=0,engSum=0,engW=0,tsMap={};
   datas.forEach(function(d){
-    visitors+=d.visitors; pageviews+=d.pageviews; purchases+=d.purchases||0; // peers on an older version send none
+    visitors+=d.visitors; pageviews+=d.pageviews; purchases+=d.purchases||0; vDay+=d.visitorsPerDay; pDay+=d.pageviewsPerDay; // peers on an older version send none
     durSum+=d.avgDuration*d.pageviews; bounceSum+=d.bounceRate*d.pageviews;
     if(typeof d.engagementRate==='number'){ var w=typeof d.sessions==='number'?d.sessions:d.pageviews; engSum+=d.engagementRate*w; engW+=w; }
     (d.timeseries||[]).forEach(function(row){
@@ -613,7 +614,7 @@ function sumSites(datas){
     });
   });
   var ts=Object.keys(tsMap).sort().map(function(k){return tsMap[k]});
-  return {visitors:visitors,pageviews:pageviews,purchases:purchases,avgDuration:pageviews?Math.round(durSum/pageviews):0,
+  return {visitors:visitors,pageviews:pageviews,purchases:purchases,visitorsPerDay:isNaN(vDay)?null:vDay,pageviewsPerDay:isNaN(pDay)?null:pDay,avgDuration:pageviews?Math.round(durSum/pageviews):0,
     bounceRate:pageviews?bounceSum/pageviews:0,engagementRate:engW?engSum/engW:null,timeseries:ts};
 }
 function combineSites(sites, which){
@@ -734,6 +735,7 @@ function delta(o,prev,key,mode,fmt){
 }
 function cards(o,prev){
   return '<div class="cards">'+card('Visitors',num(o.visitors),delta(o,prev,'visitors','rel',num))+card('Pageviews',num(o.pageviews),delta(o,prev,'pageviews','rel',num))+
+    card('Visitors / day',perDay(o.visitorsPerDay),delta(o,prev,'visitorsPerDay','rel',perDay))+card('Pageviews / day',perDay(o.pageviewsPerDay),delta(o,prev,'pageviewsPerDay','rel',perDay))+
     card('Avg time',fmtDur(o.avgDuration),delta(o,prev,'avgDuration','rel',fmtDur))+card('Bounce rate',pct(o.bounceRate),delta(o,prev,'bounceRate','ptinv',pct))+
     card('Engaged',pctOrDash(o.engagementRate),delta(o,prev,'engagementRate','pt',pct))+
     (o.purchases||(prev&&prev.purchases)?card('Success visitors',num(o.purchases||0),delta(o,prev,'purchases','rel',num)+

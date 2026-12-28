@@ -703,6 +703,28 @@ test('overview compare: previous honours tag and excluded paths like current', (
   store.close();
 });
 
+test('overview per-day averages: selected days, clipped to when tracking started and to today', () => {
+  const store = openStore(tmpDbPath());
+  seed(store); // first event D1 (07-15); D1: 1 visitor, 2 pv; D2 (07-16): 3 visitors, 6 pv
+  const avg = (from, to, extra) => {
+    const o = Q.overview(store.db, { siteId: SITE, from, to, ...extra });
+    return [o.visitorsPerDay, o.pageviewsPerDay];
+  };
+  assert.deepStrictEqual(avg(D1, D2), [2, 4]);
+  assert.deepStrictEqual(avg(D1, '2026-07-18'), [1, 2], 'quiet days count');
+  assert.deepStrictEqual(avg('2025-07-17', D2), [2, 4], 'days before tracking started do not');
+  assert.deepStrictEqual(avg('2025-01-01', '2025-01-07'), [0, 0], 'range before any data');
+  const now = Date.now();
+  const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const spanned = Math.round((Date.parse(iso(now)) - Date.parse(D1)) / 86400000) + 1;
+  assert.deepStrictEqual(avg(D1, iso(now + 30 * 86400000)), [4 / spanned, 8 / spanned], 'future days do not');
+  const o = Q.overview(store.db, { siteId: SITE, from: D2, to: D2, compare: true, exclude: ['/pricing'] });
+  assert.strictEqual(o.previous.visitorsPerDay, 1);
+  assert.strictEqual(o.previous.pageviewsPerDay, 2);
+  assert.strictEqual(o.previous.filtered.pageviewsPerDay, 1);
+  store.close();
+});
+
 test('overview without compare has no previous', () => {
   const store = openStore(tmpDbPath());
   seed(store);
